@@ -5198,7 +5198,7 @@ dependencies = [
  "rustfft",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.2",
  "signal-hook",
  "specta",
  "specta-typescript",
