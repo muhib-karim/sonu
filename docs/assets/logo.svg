@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="SONU logo">
+
+        <rect x="0" y="0" width="256" height="256" rx="12" fill="#15181C"/>
+        <rect x="52" y="100" width="24" height="56" rx="4" fill="#15624B"/>
+        <rect x="92" y="64" width="24" height="128" rx="4" fill="#B62E2C"/>
+        <rect x="132" y="44" width="24" height="168" rx="4" fill="#F6F4EE"/>
+        <rect x="172" y="82" width="24" height="92" rx="4" fill="#B62E2C"/>
+</svg>

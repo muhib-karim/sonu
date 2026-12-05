@@ -1,6 +1,18 @@
 <div align="center">
 
-<img src="docs/banner.svg" alt="SONU: private, offline voice typing for your desktop" width="100%" />
+<img src="docs/assets/banner.png" alt="SONU: private, offline voice typing for your desktop" width="100%" />
+
+
+<p align="center">
+  <img src="docs/assets/logo.svg" alt="SONU logo" width="60" height="60" />
+</p>
+
+<p align="center">
+  <a href="https://muhib-karim.github.io/sonu/"><img src="docs/assets/btn-website.svg" alt="Live Website" /></a>
+  <a href="#download"><img src="docs/assets/btn-download.svg" alt="Download" /></a>
+  <a href="#key-features"><img src="docs/assets/btn-features.svg" alt="Features" /></a>
+  <a href="#architecture"><img src="docs/assets/btn-architecture.svg" alt="Architecture" /></a>
+</p>
 
 **Private, offline voice typing for your desktop: press a shortcut, speak, and the text is typed into the app you're using.**
 
@@ -22,7 +34,8 @@
 
 </div>
 
----
+
+<p align="center"><img src="docs/assets/poster.png" alt="SONU architecture overview" width="100%" /></p>
 
 ## What it is
 
