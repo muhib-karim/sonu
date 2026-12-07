@@ -90,7 +90,7 @@ regex = "1.10"
 # content hash; `md5` reproduces the object-store ETag for hosts that only
 # expose one (see `MULTIPART_PART_SIZE` in `managers/model.rs`).
 sha2 = "0.11"
-md5 = "0.7"
+md5 = "0.8"
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.4"
