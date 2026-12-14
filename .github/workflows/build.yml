@@ -28,6 +28,10 @@ on:
         required: false
         type: boolean
         default: false
+      artifact-retention-days:
+        required: false
+        type: number
+        default: 30
       sign-binaries:
         required: false
         type: boolean
@@ -325,7 +329,7 @@ jobs:
           path: |
             apps/tauri-v2/src-tauri/target/${{ inputs.target }}/${{ steps.build-profile.outputs.profile }}/bundle/dmg/*.dmg
             apps/tauri-v2/src-tauri/target/${{ inputs.target }}/${{ steps.build-profile.outputs.profile }}/bundle/macos/*.app
-          retention-days: 30
+          retention-days: ${{ inputs.artifact-retention-days }}
 
       - name: Install FUSE for AppImage processing
         if: contains(inputs.platform, 'ubuntu')
@@ -387,7 +391,7 @@ jobs:
             apps/tauri-v2/src-tauri/target/${{ steps.build-profile.outputs.profile }}/bundle/deb/*.deb
             apps/tauri-v2/src-tauri/target/${{ steps.build-profile.outputs.profile }}/bundle/appimage/*.AppImage
             apps/tauri-v2/src-tauri/target/${{ steps.build-profile.outputs.profile }}/bundle/rpm/*.rpm
-          retention-days: 30
+          retention-days: ${{ inputs.artifact-retention-days }}
 
       - name: Upload artifacts (Windows)
         if: inputs.upload-artifacts && contains(inputs.platform, 'windows')
@@ -397,4 +401,4 @@ jobs:
           path: |
             apps/tauri-v2/src-tauri/target/${{ inputs.target != '' && inputs.target != 'x86_64-pc-windows-msvc' && format('{0}/{1}', inputs.target, steps.build-profile.outputs.profile) || steps.build-profile.outputs.profile }}/bundle/msi/*.msi
             apps/tauri-v2/src-tauri/target/${{ inputs.target != '' && inputs.target != 'x86_64-pc-windows-msvc' && format('{0}/{1}', inputs.target, steps.build-profile.outputs.profile) || steps.build-profile.outputs.profile }}/bundle/nsis/*.exe
-          retention-days: 30
+          retention-days: ${{ inputs.artifact-retention-days }}

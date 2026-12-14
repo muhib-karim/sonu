@@ -372,8 +372,8 @@ jobs:
   # that blocked releases for a week) was invisible until release time.
   #
   # No secrets are passed, so these builds are unsigned and updater artifacts
-  # are switched off (they require the minisign private key). Installers are
-  # uploaded as workflow artifacts for 30 days.
+  # are switched off (they require the minisign private key). Unsigned installers
+  # are kept for manual CI runs only; the matrix still builds on every PR and push.
   tauri-build:
     name: Tauri Build (${{ matrix.name }})
     strategy:
@@ -405,4 +405,5 @@ jobs:
       build-args: >-
         ${{ matrix.args }} --config '{"bundle":{"createUpdaterArtifacts":false}}'
       asset-prefix: sonu-ci
-      upload-artifacts: true
+      upload-artifacts: ${{ github.event_name == 'workflow_dispatch' }}
+      artifact-retention-days: 3
