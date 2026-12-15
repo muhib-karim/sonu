@@ -1,14 +1,18 @@
 use super::{VadFrame, VoiceActivityDetector};
 use anyhow::Result;
-use std::collections::VecDeque;
 
 pub struct SmoothedVad {
     inner_vad: Box<dyn VoiceActivityDetector>,
-    prefill_frames: usize,
     hangover_frames: usize,
     onset_frames: usize,
 
-    frame_buffer: VecDeque<Vec<f32>>,
+    /// Fixed-capacity circular ring of recycled frame slots (`prefill_frames + 1`).
+    /// Overwriting slots in-place eliminates per-frame `Vec<f32>` heap churn on
+    /// the real-time 30 ms VAD hot path.
+    ring: Vec<Vec<f32>>,
+    ring_head: usize,
+    ring_len: usize,
+
     hangover_counter: usize,
     onset_counter: usize,
     in_speech: bool,
@@ -23,27 +27,47 @@ impl SmoothedVad {
         hangover_frames: usize,
         onset_frames: usize,
     ) -> Self {
+        let ring_cap = prefill_frames.saturating_add(1);
+        let ring = (0..ring_cap).map(|_| Vec::new()).collect();
         Self {
             inner_vad,
-            prefill_frames,
             hangover_frames,
             onset_frames,
-            frame_buffer: VecDeque::new(),
+            ring,
+            ring_head: 0,
+            ring_len: 0,
             hangover_counter: 0,
             onset_counter: 0,
             in_speech: false,
             temp_out: Vec::new(),
         }
     }
+
+    #[inline]
+    fn push_ring(&mut self, frame: &[f32]) {
+        let cap = self.ring.len();
+        if cap == 0 {
+            return;
+        }
+        let write_idx = if self.ring_len < cap {
+            let idx = (self.ring_head + self.ring_len) % cap;
+            self.ring_len += 1;
+            idx
+        } else {
+            let idx = self.ring_head;
+            self.ring_head = (self.ring_head + 1) % cap;
+            idx
+        };
+        let slot = &mut self.ring[write_idx];
+        slot.clear();
+        slot.extend_from_slice(frame);
+    }
 }
 
 impl VoiceActivityDetector for SmoothedVad {
     fn push_frame<'a>(&'a mut self, frame: &'a [f32]) -> Result<VadFrame<'a>> {
-        // 1. Buffer every incoming frame for possible pre-roll
-        self.frame_buffer.push_back(frame.to_vec());
-        while self.frame_buffer.len() > self.prefill_frames + 1 {
-            self.frame_buffer.pop_front();
-        }
+        // 1. Buffer every incoming frame for possible pre-roll (zero alloc in steady state)
+        self.push_ring(frame);
 
         // 2. Delegate to the wrapped boolean VAD
         let is_voice = self.inner_vad.is_voice(frame)?;
@@ -56,16 +80,17 @@ impl VoiceActivityDetector for SmoothedVad {
                     // We have enough consecutive voice frames to trigger speech
                     self.in_speech = true;
                     self.hangover_counter = self.hangover_frames;
-                    self.onset_counter = 0; // Reset for next time
+                    self.onset_counter = 0;
 
-                    // Collect prefill + current frame
+                    // Collect prefill + current frame in chronological order
                     self.temp_out.clear();
-                    for buf in &self.frame_buffer {
-                        self.temp_out.extend(buf);
+                    let cap = self.ring.len();
+                    for offset in 0..self.ring_len {
+                        let idx = (self.ring_head + offset) % cap;
+                        self.temp_out.extend_from_slice(&self.ring[idx]);
                     }
                     Ok(VadFrame::Speech(&self.temp_out))
                 } else {
-                    // Not enough frames yet, still silence
                     Ok(VadFrame::Noise)
                 }
             }
@@ -89,14 +114,16 @@ impl VoiceActivityDetector for SmoothedVad {
 
             // Silence or broken onset sequence
             (false, false) => {
-                self.onset_counter = 0; // Reset onset counter on silence
+                self.onset_counter = 0;
                 Ok(VadFrame::Noise)
             }
         }
     }
 
     fn reset(&mut self) {
-        self.frame_buffer.clear();
+        // Keep allocated slot capacities across recordings to remain allocation-free
+        self.ring_head = 0;
+        self.ring_len = 0;
         self.hangover_counter = 0;
         self.onset_counter = 0;
         self.in_speech = false;
@@ -107,6 +134,7 @@ impl VoiceActivityDetector for SmoothedVad {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::VecDeque;
 
     /// Inner VAD that replays a fixed script of voice / no-voice decisions,
     /// so the smoothing logic can be tested without a model.
@@ -122,8 +150,6 @@ mod tests {
         }
     }
 
-    /// Feeds `frames` frames numbered from `first` (frame `i` is filled with
-    /// the value `i`) and returns what the smoothed VAD emitted for each one.
     fn run(vad: &mut SmoothedVad, frames: usize, first: usize) -> Result<Vec<Option<Vec<f32>>>> {
         let mut out = Vec::with_capacity(frames);
         for i in first..first + frames {
@@ -152,11 +178,9 @@ mod tests {
         assert_eq!(
             out,
             vec![
-                None, // one voiced frame is below the onset of two
-                None, // silence resets the onset counter
                 None,
-                // Onset reached: the prefill frame (2) is emitted with frame 3
-                // so the first syllable is not clipped.
+                None,
+                None,
                 Some(vec![2.0, 2.0, 3.0, 3.0]),
                 Some(vec![4.0, 4.0]),
             ]
@@ -175,10 +199,10 @@ mod tests {
             out,
             vec![
                 Some(vec![0.0, 0.0]),
-                Some(vec![1.0, 1.0]), // hangover 2 -> 1
-                Some(vec![2.0, 2.0]), // hangover 1 -> 0
-                None,                 // hangover exhausted: speech ends
-                Some(vec![4.0, 4.0]), // onset of 1 restarts immediately
+                Some(vec![1.0, 1.0]),
+                Some(vec![2.0, 2.0]),
+                None,
+                Some(vec![4.0, 4.0]),
             ]
         );
         Ok(())
@@ -213,10 +237,23 @@ mod tests {
 
         vad.reset();
 
-        // After a reset a single voiced frame is again below the onset, and
-        // the long hangover from before the reset no longer applies.
         let after = run(&mut vad, 1, 2)?;
         assert_eq!(after, vec![None]);
+        Ok(())
+    }
+
+    #[test]
+    fn ring_wraparound_preserves_exact_chronological_prefill_order() -> Result<()> {
+        // 10 silence frames followed by 1 voiced frame with prefill = 3
+        let mut script = vec![false; 10];
+        script.push(true);
+        let mut vad = smoothed(&script, 3, 0, 1);
+
+        let out = run(&mut vad, script.len(), 0)?;
+        assert_eq!(
+            out[10],
+            Some(vec![7.0, 7.0, 8.0, 8.0, 9.0, 9.0, 10.0, 10.0])
+        );
         Ok(())
     }
 }

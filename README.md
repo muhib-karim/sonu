@@ -159,6 +159,20 @@ How to read it:
 - The "Transcript" column checks for the phrase "ask not what your country can do
   for you"; it is a sanity check on one clip, not an accuracy benchmark.
 
+### Audio DSP & Text Pipeline Microbenchmarks
+
+Measured with [`examples/bench_dsp.rs`](apps/tauri-v2/src-tauri/examples/bench_dsp.rs)
+(`cargo run --release --example bench_dsp --no-default-features --features parakeet,moonshine`,
+median of 5 runs on Linux x86_64 8-vCPU, Rust `1.100.1`, fat LTO + `codegen-units = 1` + `strip = "symbols"`):
+
+| Hot Path | Before (thin LTO) | After (fat LTO) | Speedup / Memory Win |
+| --- | ---: | ---: | --- |
+| Custom-word fuzzy matching (`50 × 260w × 100 dict`) | 639.588 ms | **15.356 ms** | **41.65× faster** (stack Soundex + bounded DP, 0 inner allocs) |
+| Smoothed VAD ring buffer (`50,000 × 30 ms` frames) | 3.234 ms | **1.912 ms** | **1.69× faster** (0 steady-state `Vec<f32>` allocs) |
+| PCM16 WAV encoder (`20 × 60 s` @ 16 kHz mono) | 27.756 ms | **20.750 ms** | **1.34× faster** (single exact-sized alloc, clamped + atomic `0600` save) |
+| FFT spectrum visualizer (`20,000 × 512` @ 48 kHz) | 37.292 ms | **29.118 ms** | **1.28× faster** (packed real `N/2` FFT, 0 scratch allocs, gated off when idle) |
+| Frame resampler (`60 s` 48→16 kHz, 256-sample push) | 21.962 ms | **21.930 ms** | **0 per-chunk output allocs** (`process_into_buffer` + zero-copy aligned emit) |
+
 ## Privacy
 
 - **Audio stays on your machine by default.** Recording, voice activity

@@ -30,4 +30,11 @@
 # after the first `#[cfg(test)]` in each file — but keep the test count honest
 # by tracking it separately, so a genuine production regression cannot hide
 # behind test churn.
-107
+#
+# 2026-12-15 (Ponytail audit & DSP optimization): 107 -> 65.
+#   -15  managers/model.rs              poison-recovering lock_models()
+#   -13  managers/offline_llm.rs        poison-recovering lock_models()
+#   -10  settings.rs                    Result-propagating store open & serialize
+#   - 3  commands/cloud_transcription.rs hoisted OnceLock<Option<Regex>> redactor
+#   - 1  audio_toolkit/audio/resampler.rs pattern match instead of unwrap()
+65

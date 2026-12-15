@@ -59,7 +59,6 @@ rubato = "0.16.2"
 hound = "3.5.1"
 log = "0.4.25"
 env_filter = "0.1.0"
-tokio = "1.43.0"
 # Git dependencies are pinned to an exact commit. Without `rev`, Cargo resolves
 # them to the repository's default-branch HEAD, so any `cargo update` (or a
 # resolve that is not `--locked`) floats to whatever the fork currently points
@@ -70,8 +69,6 @@ rodio = { git = "https://github.com/cjpais/rodio.git", rev = "fed30292db417cb953
 reqwest = { version = "0.13", features = ["json", "stream", "multipart"] }
 futures-util = "0.3"
 rustfft = "6.4.0"
-strsim = "0.11.0"
-natural = "0.5.0"
 chrono = "0.4"
 rusqlite = { version = "0.37", features = ["bundled"] }
 tar = "0.4.44"
@@ -116,8 +113,8 @@ windows = { version = "0.62.2", features = [
 tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", rev = "da9c9a8d4eb7f0524a2508988df1a7d9585b4904" }
 
 [profile.release]
-lto = "thin"
-codegen-units = 1
-strip = true
-panic = "abort"
 opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

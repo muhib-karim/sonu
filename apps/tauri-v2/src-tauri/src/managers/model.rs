@@ -122,8 +122,8 @@ fn read_download_meta(path: &Path) -> Option<DownloadMeta> {
 }
 
 fn write_download_meta(path: &Path, meta: &DownloadMeta) -> Result<()> {
-    fs::write(path, serde_json::to_vec(meta)?)?;
-    Ok(())
+    let bytes = serde_json::to_vec(meta)?;
+    crate::audio_toolkit::audio::write_file_atomic_0600(path, &bytes)
 }
 
 /// Part size used by the object store when the artifact was uploaded in
@@ -142,7 +142,10 @@ const MULTIPART_PART_SIZE: u64 = 10 * 1024 * 1024;
 /// through in `MULTIPART_PART_SIZE` chunks instead, keeping one part buffer and
 /// a 16-byte digest per part.
 struct MultipartMd5 {
-    part: Vec<u8>,
+    /// Streaming per-part MD5 state — avoids allocating a 10 MiB part buffer
+    /// and copying every byte of multi-gigabyte model downloads.
+    part_ctx: md5::Context,
+    part_bytes: usize,
     outer: md5::Context,
     parts: u64,
     /// When set, the digest is computed over the whole file rather than as an
@@ -154,7 +157,8 @@ struct MultipartMd5 {
 impl MultipartMd5 {
     fn new(multipart: bool) -> Self {
         Self {
-            part: Vec::with_capacity(MULTIPART_PART_SIZE as usize),
+            part_ctx: md5::Context::new(),
+            part_bytes: 0,
             outer: md5::Context::new(),
             parts: 0,
             whole: if multipart {
@@ -171,22 +175,22 @@ impl MultipartMd5 {
             return;
         }
         while !data.is_empty() {
-            let room = MULTIPART_PART_SIZE as usize - self.part.len();
+            let room = MULTIPART_PART_SIZE as usize - self.part_bytes;
             let take = room.min(data.len());
-            self.part.extend_from_slice(&data[..take]);
+            self.part_ctx.consume(&data[..take]);
+            self.part_bytes += take;
             data = &data[take..];
-            if self.part.len() == MULTIPART_PART_SIZE as usize {
+            if self.part_bytes == MULTIPART_PART_SIZE as usize {
                 self.flush_part();
             }
         }
     }
 
     fn flush_part(&mut self) {
-        let mut inner = md5::Context::new();
-        inner.consume(&self.part[..]);
-        self.outer.consume(inner.compute().0);
+        let finished = std::mem::replace(&mut self.part_ctx, md5::Context::new());
+        self.outer.consume(finished.compute().0);
         self.parts += 1;
-        self.part.clear();
+        self.part_bytes = 0;
     }
 
     /// Finish hashing. Returns `(hex digest, part count)`. For a single-part
@@ -195,7 +199,7 @@ impl MultipartMd5 {
         if let Some(whole) = self.whole {
             return (hex(&whole.compute().0), 1);
         }
-        if !self.part.is_empty() {
+        if self.part_bytes > 0 {
             self.flush_part();
         }
         (hex(&self.outer.compute().0), self.parts.max(1))
@@ -403,13 +407,20 @@ impl ModelManager {
             .unwrap_or_else(fallback_catalog)
     }
 
+    fn lock_models(&self) -> std::sync::MutexGuard<'_, HashMap<String, ModelInfo>> {
+        self.available_models.lock().unwrap_or_else(|poisoned| {
+            warn!("ModelManager available_models mutex poisoned; recovering");
+            poisoned.into_inner()
+        })
+    }
+
     pub fn get_available_models(&self) -> Vec<ModelInfo> {
-        let models = self.available_models.lock().unwrap();
+        let models = self.lock_models();
         models.values().cloned().collect()
     }
 
     pub fn get_model_info(&self, model_id: &str) -> Option<ModelInfo> {
-        let models = self.available_models.lock().unwrap();
+        let models = self.lock_models();
         models.get(model_id).cloned()
     }
 
@@ -441,7 +452,7 @@ impl ModelManager {
     }
 
     fn update_download_status(&self) -> Result<()> {
-        let mut models = self.available_models.lock().unwrap();
+        let mut models = self.lock_models();
 
         for model in models.values_mut() {
             if model.is_directory {
@@ -493,7 +504,7 @@ impl ModelManager {
 
         // If no model is selected or selected model is empty
         if settings.selected_model.is_empty() {
-            let models = self.available_models.lock().unwrap();
+            let models = self.lock_models();
 
             // Prefer recommended models in explicit preference order (Parakeet
             // V3 first: multilingual with automatic language detection, then
@@ -530,7 +541,7 @@ impl ModelManager {
 
     pub async fn download_model(&self, model_id: &str) -> Result<()> {
         let model_info = {
-            let models = self.available_models.lock().unwrap();
+            let models = self.lock_models();
             models.get(model_id).cloned()
         };
 
@@ -609,7 +620,7 @@ impl ModelManager {
             flags.insert(model_id.to_string(), Arc::clone(&cancel_flag));
         }
         {
-            let mut models = self.available_models.lock().unwrap();
+            let mut models = self.lock_models();
             if let Some(model) = models.get_mut(model_id) {
                 model.is_downloading = true;
             }
@@ -654,7 +665,7 @@ impl ModelManager {
         {
             // Mark as not downloading on error
             {
-                let mut models = self.available_models.lock().unwrap();
+                let mut models = self.lock_models();
                 if let Some(model) = models.get_mut(model_id) {
                     model.is_downloading = false;
                 }
@@ -735,7 +746,7 @@ impl ModelManager {
             let chunk = chunk.inspect_err(|_e| {
                 // Mark as not downloading on error
                 {
-                    let mut models = self.available_models.lock().unwrap();
+                    let mut models = self.lock_models();
                     if let Some(model) = models.get_mut(model_id) {
                         model.is_downloading = false;
                     }
@@ -773,7 +784,7 @@ impl ModelManager {
                 let _ = fs::remove_file(&partial_path);
                 let _ = fs::remove_file(&meta_path);
                 {
-                    let mut models = self.available_models.lock().unwrap();
+                    let mut models = self.lock_models();
                     if let Some(model) = models.get_mut(model_id) {
                         model.is_downloading = false;
                     }
@@ -826,7 +837,7 @@ impl ModelManager {
                 let _ = fs::remove_file(&partial_path);
                 let _ = fs::remove_file(&meta_path);
                 {
-                    let mut models = self.available_models.lock().unwrap();
+                    let mut models = self.lock_models();
                     if let Some(model) = models.get_mut(model_id) {
                         model.is_downloading = false;
                     }
@@ -940,7 +951,7 @@ impl ModelManager {
 
         // Update download status
         {
-            let mut models = self.available_models.lock().unwrap();
+            let mut models = self.lock_models();
             if let Some(model) = models.get_mut(model_id) {
                 model.is_downloading = false;
                 model.is_downloaded = true;
@@ -963,7 +974,7 @@ impl ModelManager {
         debug!("ModelManager: delete_model called for: {}", model_id);
 
         let model_info = {
-            let models = self.available_models.lock().unwrap();
+            let models = self.lock_models();
             models.get(model_id).cloned()
         };
 
@@ -1070,7 +1081,7 @@ impl ModelManager {
     /// emit `model-download-complete`.
     fn finish_cancelled_download(&self, model_id: &str, downloaded: u64) -> Result<()> {
         {
-            let mut models = self.available_models.lock().unwrap();
+            let mut models = self.lock_models();
             if let Some(model) = models.get_mut(model_id) {
                 model.is_downloading = false;
                 model.partial_size = downloaded;
@@ -1091,7 +1102,7 @@ impl ModelManager {
         debug!("ModelManager: cancel_download called for: {}", model_id);
 
         let _model_info = {
-            let models = self.available_models.lock().unwrap();
+            let models = self.lock_models();
             models.get(model_id).cloned()
         };
 
@@ -1125,7 +1136,7 @@ impl ModelManager {
         // Clear the in-flight marker so the UI stops showing progress even if
         // the task is slow to observe the flag.
         {
-            let mut models = self.available_models.lock().unwrap();
+            let mut models = self.lock_models();
             if let Some(model) = models.get_mut(model_id) {
                 model.is_downloading = false;
             }

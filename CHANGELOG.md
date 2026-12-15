@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Performance & Rust Hardening
+
+- **Fat LTO release profile & leaner dependency tree:** `[profile.release]` now uses `opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`, and `panic = "abort"`. Removed unused/replaced direct Cargo dependencies (`tokio`, `natural`, `strsim`).
+- **41.65× faster custom-word correction (`audio_toolkit/text.rs`):** Replaced per-pair `natural::phonetics::soundex` + `strsim::levenshtein` allocations with a zero-allocation stack Soundex encoder (`[char; 4]`), precomputed dictionary entries, exact-match short-circuiting, and a reusable-buffer bounded Levenshtein DP (`639.588 ms → 15.356 ms` on `50 × 260w × 100 dict`).
+- **Zero-allocation steady-state audio DSP hot paths:**
+  - `SmoothedVad` (`audio_toolkit/vad/smoothed.rs`): fixed-capacity slot-recycling ring buffer (`3.234 ms → 1.912 ms`, **1.69× faster**, 0 per-frame `Vec<f32>` allocs).
+  - `AudioVisualiser` (`audio_toolkit/audio/visualizer.rs`): packed real `N/2` FFT with pre-allocated scratch, `norm_sqr()` (zero `sqrt()`), narrow vocal-band unpacking, and `buckets < 2` underflow fix (`37.292 ms → 29.118 ms`, **1.28× faster**).
+  - `FrameResampler` (`audio_toolkit/audio/resampler.rs`): pre-allocated `process_into_buffer` output buffer, zero-copy aligned frame emit, idempotent `finish()`, and removed `.unwrap()`.
+  - `AudioRecorder` & `overlay.rs`: bounded buffer-recycling pool between the real-time CPAL callback and consumer, idle FFT/IPC gating in AlwaysOn mode, and single-target `recording_overlay` `"mic-level"` emission (eliminating duplicate window broadcasts).
+  - `encode_wav_pcm16_mono` (`audio_toolkit/audio/utils.rs` & `managers/cloud_transcription.rs`): single exact-sized PCM16 WAV encoder with `[-1.0, 1.0]` clamping (`27.756 ms → 20.750 ms`, **1.34× faster**) and atomic `0600` writes for local recordings.
+- **10 MiB less RAM during model verification & throttled download IPC:** `MultipartMd5` (`managers/model.rs`) streams per-part digests instead of allocating a 10 MiB part buffer; `write_download_meta` writes atomically with `0600`; `OfflineLLMManager` buffers download writes (`64 KiB` `BufWriter`) and throttles progress events to 10 Hz.
+- **Connection pooling, secret redaction & panic hardening:**
+  - `llm_client.rs` reuses a shared `OnceLock<reqwest::Client>` across requests and redacts error strings via hoisted `OnceLock<Option<Regex>>` patterns (`utils/redact.rs`, covering `Bearer`, `Token`, `x-api-key`, prefixed provider API keys, and 32+ char tokens).
+  - Removed **42 production `.unwrap()`/`.expect()` panic sites** (`panic-baseline.txt` lowered `107 → 65`) across `ModelManager`, `OfflineLLMManager`, `settings.rs`, `cloud_transcription.rs`, and `FrameResampler`; `settings_store.json` is tightened to `0600` on Unix.
+  - `RecordingOverlay.tsx` coalesces `"mic-level"` updates to at most one `requestAnimationFrame` while visibly recording.
+- **Reproducible microbenchmark & expanded Rust tests:** Added [`apps/tauri-v2/src-tauri/examples/bench_dsp.rs`](apps/tauri-v2/src-tauri/examples/bench_dsp.rs) and 12 new Rust unit tests (**88 passed**).
+
 Frontend hardening: the JavaScript dependency advisories are cleared, the
 settings store is tested against the real IPC contract, three settings writes
 that failed silently are fixed, and coverage and dependency audits are now

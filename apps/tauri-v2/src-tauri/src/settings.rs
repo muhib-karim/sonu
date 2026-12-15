@@ -5,6 +5,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use specta::Type;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
+#[cfg(unix)]
+use tauri::Manager;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_store::StoreExt;
 
@@ -760,11 +762,35 @@ fn merge_default_bindings(
     updated
 }
 
+fn persist_settings_value(store: &tauri_plugin_store::Store<tauri::Wry>, settings: &AppSettings) {
+    match serde_json::to_value(settings) {
+        Ok(value) => store.set("settings", value),
+        Err(e) => log::error!("Failed to serialize settings: {}", e),
+    }
+}
+
+/// Restricts the persisted settings file to owner read/write (`0600`) on Unix.
+#[cfg(unix)]
+fn restrict_settings_file_permissions(app: &AppHandle) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(app_data) = app.path().app_data_dir() {
+        let store_path = app_data.join(SETTINGS_STORE_PATH);
+        if store_path.exists() {
+            let _ = std::fs::set_permissions(&store_path, std::fs::Permissions::from_mode(0o600));
+        }
+    }
+}
+
 pub fn load_or_create_app_settings(app: &AppHandle) -> AppSettings {
-    // Initialize store
-    let store = app
-        .store(SETTINGS_STORE_PATH)
-        .expect("Failed to initialize store");
+    let store = match app.store(SETTINGS_STORE_PATH) {
+        Ok(store) => store,
+        Err(e) => {
+            log::error!("Failed to initialize settings store: {e}; using defaults");
+            let mut defaults = get_default_settings();
+            load_api_keys_from_keychain(&mut defaults);
+            return defaults;
+        }
+    };
 
     let mut settings = if let Some(settings_value) = store.get("settings") {
         // Parse the entire settings object
@@ -775,7 +801,7 @@ pub fn load_or_create_app_settings(app: &AppHandle) -> AppSettings {
 
                 if merge_default_bindings(&mut settings, default_settings.bindings) {
                     debug!("Settings updated with new bindings");
-                    store.set("settings", serde_json::to_value(&settings).unwrap());
+                    persist_settings_value(&store, &settings);
                 }
 
                 // Load API keys from keychain
@@ -787,42 +813,51 @@ pub fn load_or_create_app_settings(app: &AppHandle) -> AppSettings {
                 warn!("Failed to parse settings: {}", e);
                 // Fall back to default settings if parsing fails
                 let default_settings = get_default_settings();
-                store.set("settings", serde_json::to_value(&default_settings).unwrap());
+                persist_settings_value(&store, &default_settings);
                 default_settings
             }
         }
     } else {
         let default_settings = get_default_settings();
-        store.set("settings", serde_json::to_value(&default_settings).unwrap());
+        persist_settings_value(&store, &default_settings);
         default_settings
     };
 
     if ensure_post_process_defaults(&mut settings) {
-        store.set("settings", serde_json::to_value(&settings).unwrap());
+        persist_settings_value(&store, &settings);
     }
+
+    #[cfg(unix)]
+    restrict_settings_file_permissions(app);
 
     settings
 }
 
 pub fn get_settings(app: &AppHandle) -> AppSettings {
-    let store = app
-        .store(SETTINGS_STORE_PATH)
-        .expect("Failed to initialize store");
+    let store = match app.store(SETTINGS_STORE_PATH) {
+        Ok(store) => store,
+        Err(e) => {
+            log::error!("Failed to initialize settings store: {e}; using defaults");
+            let mut defaults = get_default_settings();
+            load_api_keys_from_keychain(&mut defaults);
+            return defaults;
+        }
+    };
 
     let mut settings = if let Some(settings_value) = store.get("settings") {
         serde_json::from_value::<AppSettings>(settings_value).unwrap_or_else(|_| {
             let default_settings = get_default_settings();
-            store.set("settings", serde_json::to_value(&default_settings).unwrap());
+            persist_settings_value(&store, &default_settings);
             default_settings
         })
     } else {
         let default_settings = get_default_settings();
-        store.set("settings", serde_json::to_value(&default_settings).unwrap());
+        persist_settings_value(&store, &default_settings);
         default_settings
     };
 
     if ensure_post_process_defaults(&mut settings) {
-        store.set("settings", serde_json::to_value(&settings).unwrap());
+        persist_settings_value(&store, &settings);
     }
 
     // Load API keys from keychain
@@ -832,17 +867,17 @@ pub fn get_settings(app: &AppHandle) -> AppSettings {
 }
 
 pub fn write_settings(app: &AppHandle, mut settings: AppSettings) {
-    let store = app
-        .store(SETTINGS_STORE_PATH)
-        .expect("Failed to initialize store");
+    let store = match app.store(SETTINGS_STORE_PATH) {
+        Ok(store) => store,
+        Err(e) => {
+            let msg = format!("Failed to open settings store: {e}");
+            log::error!("{msg}");
+            let _ = app.emit("settings-persist-error", msg);
+            return;
+        }
+    };
 
     // Save API keys to keychain before removing them from the settings object.
-    //
-    // If this fails the key is *not* recoverable later: API keys are
-    // `#[serde(skip)]`, so they never land in the settings file, and
-    // `get_settings` rebuilds them from the keychain on every load. Previously
-    // the failure was only `warn!`-logged, so the user was told the key saved
-    // while it silently evaporated. Report it instead.
     if let Err(e) = save_api_keys_to_keychain(&settings) {
         log::error!("Failed to persist API keys to the OS keychain: {e}");
         if let Err(emit_err) = app.emit("settings-persist-error", e.clone()) {
@@ -851,8 +886,6 @@ pub fn write_settings(app: &AppHandle, mut settings: AppSettings) {
     }
 
     // Clear API keys from memory after saving to keychain
-    // This prevents keys from lingering in the managed state
-    // Note: For production security, consider using the `secrecy` crate for true zeroization
     for api_key in settings.cloud_transcription.api_keys.values_mut() {
         api_key.clear();
     }
@@ -860,12 +893,10 @@ pub fn write_settings(app: &AppHandle, mut settings: AppSettings) {
         api_key.clear();
     }
 
-    match serde_json::to_value(&settings) {
-        Ok(value) => store.set("settings", value),
-        Err(e) => {
-            log::error!("Failed to serialize settings: {}", e);
-        }
-    }
+    persist_settings_value(&store, &settings);
+    let _ = store.save();
+    #[cfg(unix)]
+    restrict_settings_file_permissions(app);
 }
 
 /// Load API keys from the OS keychain into settings

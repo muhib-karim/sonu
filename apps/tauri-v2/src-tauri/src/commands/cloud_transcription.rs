@@ -255,24 +255,6 @@ pub async fn test_cloud_connection(
         .map_err(|e| {
             let error_msg = e.to_string();
             // Sanitize error messages to prevent API key exposure
-            // Replace any potential API key patterns (long alphanumeric strings)
-            sanitize_error_message(&error_msg)
+            crate::utils::redact::sanitize_error_message(&error_msg)
         })
-}
-
-/// Sanitize error messages to remove potential API keys
-fn sanitize_error_message(msg: &str) -> String {
-    // Replace patterns that look like API keys (32+ alphanumeric chars)
-    // This is a conservative approach to prevent key leakage
-    let api_key_pattern = regex::Regex::new(r"[a-zA-Z0-9]{32,}").unwrap();
-    let sanitized = api_key_pattern.replace_all(msg, "***REDACTED***");
-
-    // Also remove any Bearer/Token prefixes followed by potential keys
-    let bearer_pattern = regex::Regex::new(r"(Bearer\s+)[a-zA-Z0-9_\-\.]+").unwrap();
-    let sanitized = bearer_pattern.replace_all(&sanitized, "${1}***REDACTED***");
-
-    let token_pattern = regex::Regex::new(r"(Token\s+)[a-zA-Z0-9_\-\.]+").unwrap();
-    let sanitized = token_pattern.replace_all(&sanitized, "${1}***REDACTED***");
-
-    sanitized.to_string()
 }

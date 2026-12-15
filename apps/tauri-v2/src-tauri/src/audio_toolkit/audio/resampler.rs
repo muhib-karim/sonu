@@ -8,6 +8,7 @@ pub struct FrameResampler {
     resampler: Option<FftFixedIn<f32>>,
     chunk_in: usize,
     in_buf: Vec<f32>,
+    out_buf: Vec<Vec<f32>>,
     frame_samples: usize,
     pending: Vec<f32>,
 }
@@ -25,10 +26,16 @@ impl FrameResampler {
                 .expect("Failed to create resampler")
         });
 
+        let out_buf = resampler
+            .as_ref()
+            .map(|r| r.output_buffer_allocate(true))
+            .unwrap_or_default();
+
         Self {
             resampler,
             chunk_in,
             in_buf: Vec::with_capacity(chunk_in),
+            out_buf,
             frame_samples,
             pending: Vec::with_capacity(frame_samples),
         }
@@ -36,7 +43,7 @@ impl FrameResampler {
 
     pub fn push(&mut self, mut src: &[f32], mut emit: impl FnMut(&[f32])) {
         if self.resampler.is_none() {
-            self.emit_frames(src, &mut emit);
+            Self::emit_frames_inner(self.frame_samples, &mut self.pending, src, &mut emit);
             return;
         }
 
@@ -47,16 +54,17 @@ impl FrameResampler {
             src = &src[take..];
 
             if self.in_buf.len() == self.chunk_in {
-                // let start = std::time::Instant::now();
-                if let Ok(out) = self
-                    .resampler
-                    .as_mut()
-                    .unwrap()
-                    .process(&[&self.in_buf[..]], None)
-                {
-                    // let duration = start.elapsed();
-                    // log::debug!("Resampler took: {:?}", duration);
-                    self.emit_frames(&out[0], &mut emit);
+                if let Some(ref mut resampler) = self.resampler {
+                    if let Ok((_in_used, out_len)) =
+                        resampler.process_into_buffer(&[&self.in_buf[..]], &mut self.out_buf, None)
+                    {
+                        Self::emit_frames_inner(
+                            self.frame_samples,
+                            &mut self.pending,
+                            &self.out_buf[0][..out_len],
+                            &mut emit,
+                        );
+                    }
                 }
                 self.in_buf.clear();
             }
@@ -69,9 +77,17 @@ impl FrameResampler {
             if !self.in_buf.is_empty() {
                 // Pad with zeros to reach chunk size
                 self.in_buf.resize(self.chunk_in, 0.0);
-                if let Ok(out) = resampler.process(&[&self.in_buf[..]], None) {
-                    self.emit_frames(&out[0], &mut emit);
+                if let Ok((_in_used, out_len)) =
+                    resampler.process_into_buffer(&[&self.in_buf[..]], &mut self.out_buf, None)
+                {
+                    Self::emit_frames_inner(
+                        self.frame_samples,
+                        &mut self.pending,
+                        &self.out_buf[0][..out_len],
+                        &mut emit,
+                    );
                 }
+                self.in_buf.clear();
             }
         }
 
@@ -83,17 +99,35 @@ impl FrameResampler {
         }
     }
 
-    fn emit_frames(&mut self, mut data: &[f32], emit: &mut impl FnMut(&[f32])) {
-        while !data.is_empty() {
-            let space = self.frame_samples - self.pending.len();
+    #[inline]
+    fn emit_frames_inner(
+        frame_samples: usize,
+        pending: &mut Vec<f32>,
+        mut data: &[f32],
+        emit: &mut impl FnMut(&[f32]),
+    ) {
+        // If we already have partial samples, complete that frame first.
+        if !pending.is_empty() {
+            let space = frame_samples - pending.len();
             let take = space.min(data.len());
-            self.pending.extend_from_slice(&data[..take]);
+            pending.extend_from_slice(&data[..take]);
             data = &data[take..];
 
-            if self.pending.len() == self.frame_samples {
-                emit(&self.pending);
-                self.pending.clear();
+            if pending.len() == frame_samples {
+                emit(pending);
+                pending.clear();
             }
+        }
+
+        // Zero-copy fast path for aligned full frames directly from `data`.
+        while data.len() >= frame_samples {
+            emit(&data[..frame_samples]);
+            data = &data[frame_samples..];
+        }
+
+        // Stash any trailing remainder (< frame_samples).
+        if !data.is_empty() {
+            pending.extend_from_slice(data);
         }
     }
 }
@@ -152,6 +186,17 @@ mod tests {
     }
 
     #[test]
+    fn repeated_finish_emits_nothing_extra() {
+        let mut resampler = FrameResampler::new(48_000, 16_000, FRAME);
+        let input = tone(440.0, 48_000, 500);
+        let _ = run(&mut resampler, &input, 500);
+
+        let mut extra = 0usize;
+        resampler.finish(|_| extra += 1);
+        assert_eq!(extra, 0);
+    }
+
+    #[test]
     fn downsampling_48k_to_16k_keeps_duration_and_frame_size() {
         let mut resampler = FrameResampler::new(48_000, 16_000, FRAME);
         let input = tone(440.0, 48_000, 48_000);
@@ -159,8 +204,6 @@ mod tests {
         let frames = run(&mut resampler, &input, input.len());
 
         assert!(frames.iter().all(|f| f.len() == FRAME_16K));
-        // One second in should be about one second (16 000 samples) out; the
-        // slack covers the zero-padded final resampler chunk and output frame.
         let total: usize = frames.iter().map(Vec::len).sum();
         assert!((15_500..=17_000).contains(&total), "got {total} samples");
     }
@@ -172,9 +215,6 @@ mod tests {
 
         let flat = run(&mut resampler, &input, input.len()).concat();
 
-        // Half a second from the steady-state middle of the output: a 440 Hz
-        // tone crosses zero 440 times in 0.5 s. Skipping the edges avoids the
-        // filter's start-up delay and the zero padding at the end.
         let middle = &flat[4_000..12_000];
         let crossings = zero_crossings(middle);
         assert!(
@@ -190,8 +230,6 @@ mod tests {
         let mut whole = FrameResampler::new(44_100, 16_000, FRAME);
         let mut pieces = FrameResampler::new(44_100, 16_000, FRAME);
 
-        // Audio callbacks deliver arbitrary buffer sizes; the frames handed to
-        // the VAD must be identical either way.
         assert_eq!(
             run(&mut whole, &input, input.len()),
             run(&mut pieces, &input, 37)

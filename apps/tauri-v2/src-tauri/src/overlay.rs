@@ -309,11 +309,9 @@ pub fn hide_recording_overlay(app_handle: &AppHandle) {
     }
 }
 
-pub fn emit_levels(app_handle: &AppHandle, levels: &Vec<f32>) {
-    // emit levels to main app
-    let _ = app_handle.emit("mic-level", levels);
-
-    // also emit to the recording overlay if it's open
+pub fn emit_levels(app_handle: &AppHandle, levels: &[f32]) {
+    // Only the recording overlay listens to `mic-level`; targeting it directly
+    // avoids broadcasting to all windows and emitting a duplicate event.
     if let Some(overlay_window) = app_handle.get_webview_window("recording_overlay") {
         let _ = overlay_window.emit("mic-level", levels);
     }

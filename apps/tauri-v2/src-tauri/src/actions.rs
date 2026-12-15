@@ -87,27 +87,30 @@ pub fn apply_voice_commands(text: &str, enabled: bool, custom: &[VoiceCommand]) 
         return text.to_string();
     }
 
-    let mut pairs: Vec<(String, String)> = custom
-        .iter()
-        .map(|c| (c.phrase.clone(), c.replacement.clone()))
-        .collect();
-    pairs.push(("new paragraph".to_string(), "\n\n".to_string()));
-    pairs.push(("new line".to_string(), "\n".to_string()));
+    let mut pairs: Vec<(&str, &str)> = Vec::with_capacity(custom.len() + 2);
+    for c in custom {
+        pairs.push((c.phrase.as_str(), c.replacement.as_str()));
+    }
+    pairs.push(("new paragraph", "\n\n"));
+    pairs.push(("new line", "\n"));
     pairs.sort_by_key(|(phrase, _)| std::cmp::Reverse(phrase.chars().count()));
 
     let mut out = text.to_string();
-    for (phrase, replacement) in &pairs {
+    for &(phrase, replacement) in &pairs {
         out = replace_phrase(&out, phrase, replacement);
     }
 
     // Tidy the whitespace left around inserted line breaks.
-    let out = out
-        .replace(" \n\n", "\n\n")
-        .replace("\n\n ", "\n\n")
-        .replace(" \n", "\n")
-        .replace("\n ", "\n")
-        .replace("  ", " ")
-        .replace("  ", " ");
+    if out.contains('\n') {
+        out = out
+            .replace(" \n\n", "\n\n")
+            .replace("\n\n ", "\n\n")
+            .replace(" \n", "\n")
+            .replace("\n ", "\n");
+    }
+    if out.contains("  ") {
+        out = out.replace("  ", " ").replace("  ", " ");
+    }
     out.trim().to_string()
 }
 

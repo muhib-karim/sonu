@@ -147,18 +147,25 @@ impl OfflineLLMManager {
         Ok(manager)
     }
 
+    fn lock_models(&self) -> std::sync::MutexGuard<'_, HashMap<String, OfflineLLMModelInfo>> {
+        self.available_models.lock().unwrap_or_else(|poisoned| {
+            warn!("OfflineLLMManager available_models mutex poisoned; recovering");
+            poisoned.into_inner()
+        })
+    }
+
     pub fn get_available_models(&self) -> Vec<OfflineLLMModelInfo> {
-        let models = self.available_models.lock().unwrap();
+        let models = self.lock_models();
         models.values().cloned().collect()
     }
 
     pub fn get_model_info(&self, model_id: &str) -> Option<OfflineLLMModelInfo> {
-        let models = self.available_models.lock().unwrap();
+        let models = self.lock_models();
         models.get(model_id).cloned()
     }
 
     fn update_download_status(&self) -> Result<()> {
-        let mut models = self.available_models.lock().unwrap();
+        let mut models = self.lock_models();
 
         for model in models.values_mut() {
             let model_path = self.models_dir.join(&model.filename);
@@ -183,7 +190,7 @@ impl OfflineLLMManager {
 
         // If no offline LLM model is selected or selected model is empty
         if settings.offline_llm_model.is_empty() {
-            let models = self.available_models.lock().unwrap();
+            let models = self.lock_models();
             if let Some(available_model) = models.values().find(|model| model.is_downloaded) {
                 info!(
                     "Auto-selecting offline LLM model: {} ({})",
@@ -206,7 +213,7 @@ impl OfflineLLMManager {
 
     pub async fn download_model(&self, model_id: &str) -> Result<()> {
         let model_info = {
-            let models = self.available_models.lock().unwrap();
+            let models = self.lock_models();
             models.get(model_id).cloned()
         };
 
@@ -248,7 +255,7 @@ impl OfflineLLMManager {
 
         // Mark as downloading
         {
-            let mut models = self.available_models.lock().unwrap();
+            let mut models = self.lock_models();
             if let Some(model) = models.get_mut(model_id) {
                 model.is_downloading = true;
             }
@@ -285,7 +292,7 @@ impl OfflineLLMManager {
             && response.status() != reqwest::StatusCode::PARTIAL_CONTENT
         {
             {
-                let mut models = self.available_models.lock().unwrap();
+                let mut models = self.lock_models();
                 if let Some(model) = models.get_mut(model_id) {
                     model.is_downloading = false;
                 }
@@ -305,7 +312,7 @@ impl OfflineLLMManager {
         let mut downloaded = resume_from;
         let mut stream = response.bytes_stream();
 
-        let mut file = if resume_from > 0 {
+        let raw_file = if resume_from > 0 {
             std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
@@ -313,6 +320,7 @@ impl OfflineLLMManager {
         } else {
             std::fs::File::create(&partial_path)?
         };
+        let mut file = std::io::BufWriter::with_capacity(64 * 1024, raw_file);
 
         // Emit initial progress
         let initial_progress = OfflineLLMDownloadProgress {
@@ -329,10 +337,13 @@ impl OfflineLLMManager {
             .app_handle
             .emit("offline-llm-download-progress", &initial_progress);
 
-        // Download with progress
+        // Download with throttled progress updates (max ~10 Hz) to avoid
+        // flooding the WebView IPC loop on every TCP chunk.
+        let mut last_emit = std::time::Instant::now();
+        let throttle = std::time::Duration::from_millis(100);
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.inspect_err(|_e| {
-                let mut models = self.available_models.lock().unwrap();
+                let mut models = self.lock_models();
                 if let Some(model) = models.get_mut(model_id) {
                     model.is_downloading = false;
                 }
@@ -341,22 +352,26 @@ impl OfflineLLMManager {
             file.write_all(&chunk)?;
             downloaded += chunk.len() as u64;
 
-            let percentage = if total_size > 0 {
-                (downloaded as f64 / total_size as f64) * 100.0
-            } else {
-                0.0
-            };
+            let is_complete = total_size > 0 && downloaded >= total_size;
+            if is_complete || last_emit.elapsed() >= throttle {
+                last_emit = std::time::Instant::now();
+                let percentage = if total_size > 0 {
+                    (downloaded as f64 / total_size as f64) * 100.0
+                } else {
+                    0.0
+                };
 
-            let progress = OfflineLLMDownloadProgress {
-                model_id: model_id.to_string(),
-                downloaded,
-                total: total_size,
-                percentage,
-            };
+                let progress = OfflineLLMDownloadProgress {
+                    model_id: model_id.to_string(),
+                    downloaded,
+                    total: total_size,
+                    percentage,
+                };
 
-            let _ = self
-                .app_handle
-                .emit("offline-llm-download-progress", &progress);
+                let _ = self
+                    .app_handle
+                    .emit("offline-llm-download-progress", &progress);
+            }
         }
 
         file.flush()?;
@@ -368,7 +383,7 @@ impl OfflineLLMManager {
             if actual_size != total_size {
                 let _ = fs::remove_file(&partial_path);
                 {
-                    let mut models = self.available_models.lock().unwrap();
+                    let mut models = self.lock_models();
                     if let Some(model) = models.get_mut(model_id) {
                         model.is_downloading = false;
                     }
@@ -386,7 +401,7 @@ impl OfflineLLMManager {
 
         // Update download status
         {
-            let mut models = self.available_models.lock().unwrap();
+            let mut models = self.lock_models();
             if let Some(model) = models.get_mut(model_id) {
                 model.is_downloading = false;
                 model.is_downloaded = true;
@@ -411,7 +426,7 @@ impl OfflineLLMManager {
         debug!("OfflineLLMManager: delete_model called for: {}", model_id);
 
         let model_info = {
-            let models = self.available_models.lock().unwrap();
+            let models = self.lock_models();
             models.get(model_id).cloned()
         };
 
@@ -457,7 +472,7 @@ impl OfflineLLMManager {
         );
 
         let _model_info = {
-            let models = self.available_models.lock().unwrap();
+            let models = self.lock_models();
             models.get(model_id).cloned()
         };
 
@@ -465,7 +480,7 @@ impl OfflineLLMManager {
             .ok_or_else(|| anyhow::anyhow!("Offline LLM model not found: {}", model_id))?;
 
         {
-            let mut models = self.available_models.lock().unwrap();
+            let mut models = self.lock_models();
             if let Some(model) = models.get_mut(model_id) {
                 model.is_downloading = false;
             }

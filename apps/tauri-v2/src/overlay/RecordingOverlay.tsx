@@ -21,7 +21,10 @@ const RecordingOverlay: React.FC = () => {
   const [preview, setPreview] = useState<PreviewText>(EMPTY_PREVIEW);
   const [doneWordCount, setDoneWordCount] = useState(0);
   const [isCloudMode, setIsCloudMode] = useState(false);
-  const smoothedLevelsRef = useRef<number[]>(Array(16).fill(0));
+  const smoothedLevelsRef = useRef<number[]>(Array(9).fill(0));
+  const isVisibleRef = useRef(false);
+  const stateRef = useRef<OverlayState>("recording");
+  const levelRafRef = useRef<number | null>(null);
   /** Pending auto-hide timer, tracked so a new recording can cancel it. */
   const autoHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /**
@@ -53,6 +56,13 @@ const RecordingOverlay: React.FC = () => {
       }
     };
 
+    const cancelLevelRaf = () => {
+      if (levelRafRef.current !== null) {
+        cancelAnimationFrame(levelRafRef.current);
+        levelRafRef.current = null;
+      }
+    };
+
     const setupEventListeners = async () => {
       // Check cloud transcription status
       try {
@@ -75,14 +85,18 @@ const RecordingOverlay: React.FC = () => {
           // Apply the recording state synchronously. This used to await
           // `syncLanguageFromSettings()` first, so a slow IPC response could
           // land after a newer show/hide and resurrect stale state.
-          setState(event.payload as OverlayState);
+          const nextState = event.payload as OverlayState;
+          stateRef.current = nextState;
+          isVisibleRef.current = true;
+          cancelLevelRaf();
+          setState(nextState);
           setIsVisible(true);
           setPreview(EMPTY_PREVIEW);
           setDoneWordCount(0);
           // A fresh recording starts silent — don't flash the previous
           // recording's mic levels or a stale "Listening" label.
+          smoothedLevelsRef.current.fill(0);
           setLevels(Array(9).fill(0));
-          smoothedLevelsRef.current = Array(16).fill(0);
 
           // Language sync and the cloud re-check are independent of the state
           // above and must not delay it.
@@ -107,25 +121,39 @@ const RecordingOverlay: React.FC = () => {
       track(
         await listen("hide-overlay", () => {
           clearAutoHide();
+          cancelLevelRaf();
+          isVisibleRef.current = false;
           sessionRef.current += 1; // invalidate in-flight work
           setIsVisible(false);
           setPreview(EMPTY_PREVIEW);
         }),
       );
 
-      // Listen for mic-level updates
+      // Listen for mic-level updates — smooth in-place and coalesce React
+      // renders to at most one per animation frame while visibly recording.
       track(
         await listen<number[]>("mic-level", (event) => {
+          if (!isVisibleRef.current || stateRef.current !== "recording") {
+            return;
+          }
           const newLevels = event.payload as number[];
-
-          // Apply smoothing to reduce jitter
-          const smoothed = smoothedLevelsRef.current.map((prev, i) => {
+          const smoothed = smoothedLevelsRef.current;
+          for (let i = 0; i < smoothed.length; i++) {
             const target = newLevels[i] || 0;
-            return prev * 0.7 + target * 0.3;
-          });
-
-          smoothedLevelsRef.current = smoothed;
-          setLevels(smoothed.slice(0, 9));
+            smoothed[i] = smoothed[i] * 0.7 + target * 0.3;
+          }
+          if (levelRafRef.current === null) {
+            levelRafRef.current = requestAnimationFrame(() => {
+              levelRafRef.current = null;
+              if (
+                !disposed &&
+                isVisibleRef.current &&
+                stateRef.current === "recording"
+              ) {
+                setLevels([...smoothedLevelsRef.current]);
+              }
+            });
+          }
         }),
       );
 
@@ -146,6 +174,8 @@ const RecordingOverlay: React.FC = () => {
       track(
         await listen<{ word_count?: number }>("transcription-done", (event) => {
           const session = sessionRef.current;
+          stateRef.current = "done";
+          cancelLevelRaf();
           setState("done");
           // Prefer the authoritative word count from the backend's final text;
           // fall back to the last preview-derived count we tracked.
@@ -164,6 +194,7 @@ const RecordingOverlay: React.FC = () => {
               // timer belongs to a finished session and must do nothing.
               if (disposed || sessionRef.current !== session) return;
 
+              isVisibleRef.current = false;
               setIsVisible(false);
               // Hide the actual Tauri window after fade-out
               try {
@@ -182,6 +213,7 @@ const RecordingOverlay: React.FC = () => {
     return () => {
       disposed = true;
       clearAutoHide();
+      cancelLevelRaf();
       unlisteners.forEach((unlisten) => unlisten());
       unlisteners.length = 0;
     };

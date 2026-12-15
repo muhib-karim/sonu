@@ -1,7 +1,9 @@
 use crate::settings::PostProcessProvider;
+use crate::utils::redact::sanitize_error_message;
 use log::debug;
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE, REFERER, USER_AGENT};
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 
 #[derive(Debug, Serialize)]
 struct ChatMessage {
@@ -42,7 +44,11 @@ fn build_headers(provider: &PostProcessProvider, api_key: &str) -> Result<Header
     );
     headers.insert(
         USER_AGENT,
-        HeaderValue::from_static("SONU/2.2 (+https://github.com/muhib-karim/sonu)"),
+        HeaderValue::from_static(concat!(
+            "SONU/",
+            env!("CARGO_PKG_VERSION"),
+            " (+https://github.com/muhib-karim/sonu)"
+        )),
     );
     headers.insert("X-Title", HeaderValue::from_static("SONU"));
 
@@ -74,15 +80,21 @@ const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// stayed stuck on "transcribing" with no way out.
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Create an HTTP client with provider-specific headers
-fn create_client(provider: &PostProcessProvider, api_key: &str) -> Result<reqwest::Client, String> {
-    let headers = build_headers(provider, api_key)?;
-    reqwest::Client::builder()
-        .default_headers(headers)
-        .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(REQUEST_TIMEOUT)
-        .build()
-        .map_err(|e| format!("Failed to build HTTP client: {}", e))
+/// Shared connection-pooled HTTP client so post-processing reuses TLS sessions
+/// and keep-alive sockets instead of building a brand-new client per request.
+static SHARED_HTTP_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+
+fn shared_client() -> Result<&'static reqwest::Client, String> {
+    SHARED_HTTP_CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .connect_timeout(CONNECT_TIMEOUT)
+                .timeout(REQUEST_TIMEOUT)
+                .build()
+                .map_err(|e| format!("Failed to build HTTP client: {}", e))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 /// Send a chat completion request to an OpenAI-compatible API
@@ -99,7 +111,8 @@ pub async fn send_chat_completion(
 
     debug!("Sending chat completion request to: {}", url);
 
-    let client = create_client(provider, &api_key)?;
+    let client = shared_client()?;
+    let headers = build_headers(provider, &api_key)?;
 
     let request_body = ChatCompletionRequest {
         model: model.to_string(),
@@ -111,10 +124,11 @@ pub async fn send_chat_completion(
 
     let response = client
         .post(&url)
+        .headers(headers)
         .json(&request_body)
         .send()
         .await
-        .map_err(|e| format!("HTTP request failed: {}", e))?;
+        .map_err(|e| sanitize_error_message(&format!("HTTP request failed: {}", e)))?;
 
     let status = response.status();
     if !status.is_success() {
@@ -122,10 +136,10 @@ pub async fn send_chat_completion(
             .text()
             .await
             .unwrap_or_else(|_| "Failed to read error response".to_string());
-        return Err(format!(
+        return Err(sanitize_error_message(&format!(
             "API request failed with status {}: {}",
             status, error_text
-        ));
+        )));
     }
 
     let completion: ChatCompletionResponse = response
@@ -150,13 +164,15 @@ pub async fn fetch_models(
 
     debug!("Fetching models from: {}", url);
 
-    let client = create_client(provider, &api_key)?;
+    let client = shared_client()?;
+    let headers = build_headers(provider, &api_key)?;
 
     let response = client
         .get(&url)
+        .headers(headers)
         .send()
         .await
-        .map_err(|e| format!("Failed to fetch models: {}", e))?;
+        .map_err(|e| sanitize_error_message(&format!("Failed to fetch models: {}", e)))?;
 
     let status = response.status();
     if !status.is_success() {
@@ -164,10 +180,10 @@ pub async fn fetch_models(
             .text()
             .await
             .unwrap_or_else(|_| "Unknown error".to_string());
-        return Err(format!(
+        return Err(sanitize_error_message(&format!(
             "Model list request failed ({}): {}",
             status, error_text
-        ));
+        )));
     }
 
     let parsed: serde_json::Value = response

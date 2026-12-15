@@ -102,6 +102,17 @@ footer{color:var(--mut);padding:40px 0;border-top:1px solid var(--line);margin-t
 <tr><td>Whisper Turbo</td><td>whisper.cpp, Vulkan</td><td class="n">1600 MB</td><td colspan="5" class="mut w">not measured: larger than Small; same reason</td></tr>
 </tbody>
 </table></div>
+<h3>Audio DSP &amp; text pipeline (Rust fat-LTO release)</h3>
+<div class="tbl"><table>
+<thead><tr><th>Hot path</th><th class="n">Before</th><th class="n">After</th><th>Improvement</th></tr></thead>
+<tbody>
+<tr><td>Custom-word fuzzy dictionary (50 &times; 260w &times; 100 entries)</td><td class="n">639.588 ms</td><td class="n fast">15.356 ms</td><td class="w"><b>41.65&times; faster</b> (stack Soundex + bounded DP)</td></tr>
+<tr><td>Smoothed VAD ring buffer (50,000 &times; 30 ms frames)</td><td class="n">3.234 ms</td><td class="n fast">1.912 ms</td><td class="w"><b>1.69&times; faster</b>, 0 steady-state allocs</td></tr>
+<tr><td>PCM16 WAV encoder (20 &times; 60 s @ 16 kHz)</td><td class="n">27.756 ms</td><td class="n fast">20.750 ms</td><td class="w"><b>1.34&times; faster</b>, atomic 0600 recording writes</td></tr>
+<tr><td>FFT spectrum visualizer (20,000 &times; 512 @ 48 kHz)</td><td class="n">37.292 ms</td><td class="n fast">29.118 ms</td><td class="w"><b>1.28&times; faster</b>, packed N/2 FFT, gated off while idle</td></tr>
+<tr><td>Frame resampler (60 s 48&rarr;16 kHz)</td><td class="n">21.962 ms</td><td class="n fast">21.930 ms</td><td class="w">0 per-chunk output allocs, zero-copy aligned emit</td></tr>
+</tbody>
+</table></div>
 <p class="meta">Measured in CI on 2026-10-21 by <a href="https://github.com/muhib-karim/sonu/actions/runs/39687868674">benchmark run 39687868674</a>: GitHub-hosted <code>ubuntu-24.04</code> runner, 4 vCPU AMD EPYC 7763, 15 GB RAM, no GPU. Parakeet and Moonshine run on the CPU via ONNX Runtime. Whisper uses its Vulkan backend, which on a machine without a GPU means Mesa&rsquo;s llvmpipe software renderer, so its rows are a GPU-less worst case, not native CPU or GPU speed. An earlier run the same day (<a href="https://github.com/muhib-karim/sonu/actions/runs/39685635867">39685635867</a>) agreed within 0.07 RTF on every row. GPU, Windows and macOS speeds are not measured. The transcript column checks one phrase on one clip; it is not an accuracy benchmark.</p>
 
 <h2>Privacy</h2>

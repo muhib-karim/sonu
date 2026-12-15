@@ -3137,15 +3137,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "natural"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65e6b44f8ddc659cde3555e0140d3441ad26cb03a1410774af1f9a19097c1867"
-dependencies = [
- "rust-stemmers",
-]
-
-[[package]]
 name = "ndarray"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4558,16 +4549,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rust-stemmers"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e46a2036019fdb888131db7a4c847a1063a7493f971ed94ea82c67eada63ca54"
-dependencies = [
- "serde",
- "serde_derive",
-]
-
-[[package]]
 name = "rustc-hash"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5188,7 +5169,6 @@ dependencies = [
  "keyring",
  "log",
  "md5",
- "natural",
  "regex",
  "reqwest",
  "rodio",
@@ -5202,7 +5182,6 @@ dependencies = [
  "signal-hook",
  "specta",
  "specta-typescript",
- "strsim",
  "tar",
  "tauri",
  "tauri-build",
@@ -5221,7 +5200,6 @@ dependencies = [
  "tauri-plugin-updater",
  "tauri-specta",
  "thiserror 1.0.69",
- "tokio",
  "transcribe-rs",
  "vad-rs",
  "windows 0.62.2",

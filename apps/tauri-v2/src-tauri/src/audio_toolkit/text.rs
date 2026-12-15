@@ -1,7 +1,163 @@
-use natural::phonetics::soundex;
-use strsim::levenshtein;
+/// Stack-allocated 4-symbol Soundex code (zero heap allocations).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SoundexCode([char; 4]);
 
-/// Applies custom word corrections to transcribed text using fuzzy matching
+#[inline]
+fn soundex_digit(c: char) -> char {
+    match c {
+        'b' | 'f' | 'p' | 'v' => '1',
+        'c' | 'g' | 'j' | 'k' | 'q' | 's' | 'x' | 'z' => '2',
+        'd' | 't' => '3',
+        'l' => '4',
+        'm' | 'n' => '5',
+        'r' => '6',
+        'h' | 'w' => '9',
+        _ => '0',
+    }
+}
+
+/// Computes the 4-symbol Soundex encoding of a lowercase word without heap
+/// allocation, returning `None` for empty inputs instead of panicking.
+///
+/// Semantics match `natural::phonetics::soundex`: the leading character is
+/// preserved verbatim, `'h'`/`'w'` are ignored prior to adjacent-code
+/// deduplication, and vowels/other symbols (`'0'`) separate identical digits
+/// before being dropped.
+#[inline]
+fn soundex_code(word: &str) -> Option<SoundexCode> {
+    let mut chars = word.chars();
+    let first = chars.next()?;
+    let mut out = ['0'; 4];
+    out[0] = first;
+    let mut len = 1usize;
+    let mut prev = first;
+
+    for c in chars {
+        let digit = soundex_digit(c);
+        if digit == '9' || digit == prev {
+            continue;
+        }
+        prev = digit;
+        if digit != '0' {
+            out[len] = digit;
+            len += 1;
+            if len == 4 {
+                break;
+            }
+        }
+    }
+
+    Some(SoundexCode(out))
+}
+
+/// Computes Levenshtein distance over byte slices (ASCII fast path) using a
+/// caller-owned reusable row buffer and early row-minimum pruning.
+///
+/// Returns `None` as soon as the edit distance is guaranteed to be `>= max_dist`.
+#[inline]
+fn levenshtein_ascii_bounded(
+    a: &[u8],
+    b: &[u8],
+    max_dist: usize,
+    dp: &mut Vec<usize>,
+) -> Option<usize> {
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    let n = short.len();
+    let m = long.len();
+    if m - n >= max_dist {
+        return None;
+    }
+    if n == 0 {
+        return Some(m);
+    }
+
+    dp.clear();
+    dp.extend(0..=n);
+
+    for (i, &lb) in long.iter().enumerate() {
+        let mut prev_diag = dp[0];
+        dp[0] = i + 1;
+        let mut row_min = dp[0];
+
+        for (j, &sb) in short.iter().enumerate() {
+            let cost = usize::from(lb != sb);
+            let above = dp[j + 1];
+            let left = dp[j];
+            let cell = (above + 1).min(left + 1).min(prev_diag + cost);
+            prev_diag = above;
+            dp[j + 1] = cell;
+            if cell < row_min {
+                row_min = cell;
+            }
+        }
+
+        if row_min >= max_dist {
+            return None;
+        }
+    }
+
+    let dist = dp[n];
+    (dist < max_dist).then_some(dist)
+}
+
+/// Computes Levenshtein distance over Unicode scalar slices using a reusable
+/// row buffer and early row-minimum pruning.
+#[inline]
+fn levenshtein_chars_bounded(
+    a: &[char],
+    b: &[char],
+    max_dist: usize,
+    dp: &mut Vec<usize>,
+) -> Option<usize> {
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    let n = short.len();
+    let m = long.len();
+    if m - n >= max_dist {
+        return None;
+    }
+    if n == 0 {
+        return Some(m);
+    }
+
+    dp.clear();
+    dp.extend(0..=n);
+
+    for (i, &lc) in long.iter().enumerate() {
+        let mut prev_diag = dp[0];
+        dp[0] = i + 1;
+        let mut row_min = dp[0];
+
+        for (j, &sc) in short.iter().enumerate() {
+            let cost = usize::from(lc != sc);
+            let above = dp[j + 1];
+            let left = dp[j];
+            let cell = (above + 1).min(left + 1).min(prev_diag + cost);
+            prev_diag = above;
+            dp[j + 1] = cell;
+            if cell < row_min {
+                row_min = cell;
+            }
+        }
+
+        if row_min >= max_dist {
+            return None;
+        }
+    }
+
+    let dist = dp[n];
+    (dist < max_dist).then_some(dist)
+}
+
+struct PreparedWord<'a> {
+    original: &'a str,
+    lower: String,
+    is_ascii: bool,
+    chars: Vec<char>,
+    char_len: usize,
+    soundex: SoundexCode,
+}
+
+/// Applies custom word corrections to transcribed text using fuzzy matching.
 ///
 /// This function corrects words in the input text by finding the best matches
 /// from a list of custom words using a combination of:
@@ -16,117 +172,212 @@ use strsim::levenshtein;
 /// # Returns
 /// The corrected text with custom words applied
 pub fn apply_custom_words(text: &str, custom_words: &[String], threshold: f64) -> String {
-    if custom_words.is_empty() {
+    if custom_words.is_empty() || threshold <= 0.0 {
         return text.to_string();
     }
 
-    // Pre-compute lowercase versions to avoid repeated allocations
-    let custom_words_lower: Vec<String> = custom_words.iter().map(|w| w.to_lowercase()).collect();
+    // Precompute lowercase, char slice, and Soundex once per dictionary entry
+    // instead of recomputing them for every (word, custom_word) pair.
+    let prepared: Vec<PreparedWord<'_>> = custom_words
+        .iter()
+        .filter_map(|w| {
+            let lower = w.to_lowercase();
+            let soundex = soundex_code(&lower)?;
+            let is_ascii = lower.is_ascii();
+            let chars = if is_ascii {
+                Vec::new()
+            } else {
+                lower.chars().collect()
+            };
+            let char_len = if is_ascii { lower.len() } else { chars.len() };
+            Some(PreparedWord {
+                original: w.as_str(),
+                lower,
+                is_ascii,
+                chars,
+                char_len,
+                soundex,
+            })
+        })
+        .collect();
 
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let mut corrected_words = Vec::new();
+    if prepared.is_empty() {
+        return text.to_string();
+    }
 
-    for word in words {
-        let cleaned_word = word
-            .trim_matches(|c: char| !c.is_alphabetic())
-            .to_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut dp_buf: Vec<usize> = Vec::with_capacity(64);
+    let mut cleaned_buf = String::with_capacity(64);
+    let mut word_chars: Vec<char> = Vec::with_capacity(64);
+    let mut first_word = true;
 
-        if cleaned_word.is_empty() {
-            corrected_words.push(word.to_string());
+    for word in text.split_whitespace() {
+        if !first_word {
+            out.push(' ');
+        }
+        first_word = false;
+
+        let trimmed = word.trim_matches(|c: char| !c.is_alphabetic());
+        if trimmed.is_empty() {
+            out.push_str(word);
             continue;
+        }
+
+        cleaned_buf.clear();
+        for c in trimmed.chars() {
+            for lc in c.to_lowercase() {
+                cleaned_buf.push(lc);
+            }
         }
 
         // Skip extremely long words to avoid performance issues
-        if cleaned_word.len() > 50 {
-            corrected_words.push(word.to_string());
+        if cleaned_buf.len() > 50 {
+            out.push_str(word);
             continue;
         }
 
-        let mut best_match: Option<&String> = None;
+        let Some(word_soundex) = soundex_code(&cleaned_buf) else {
+            out.push_str(word);
+            continue;
+        };
+
+        let word_is_ascii = cleaned_buf.is_ascii();
+        let word_byte_len = cleaned_buf.len();
+        let word_char_len = if word_is_ascii {
+            word_byte_len
+        } else {
+            word_chars.clear();
+            word_chars.extend(cleaned_buf.chars());
+            word_chars.len()
+        };
+
+        let mut best_match: Option<&str> = None;
         let mut best_score = f64::MAX;
 
-        for (i, custom_word_lower) in custom_words_lower.iter().enumerate() {
-            // `natural::soundex` indexes the first character unconditionally,
-            // so an empty entry (possible in a hand-edited settings file)
-            // would panic and, with `panic = "abort"`, kill the app.
-            if custom_word_lower.is_empty() {
+        for cand in &prepared {
+            // Skip if byte lengths differ by more than 5 (matches original heuristic)
+            if word_byte_len.abs_diff(cand.lower.len()) > 5 {
                 continue;
             }
 
-            // Skip if lengths are too different (optimization)
-            let len_diff = (cleaned_word.len() as i32 - custom_word_lower.len() as i32).abs();
-            if len_diff > 5 {
+            // Fast path: exact case-insensitive match always achieves score 0.0
+            if cleaned_buf == cand.lower {
+                if 0.0 < threshold && 0.0 < best_score {
+                    best_match = Some(cand.original);
+                    break;
+                }
                 continue;
             }
 
-            // Calculate Levenshtein distance (normalized by length)
-            let levenshtein_dist = levenshtein(&cleaned_word, custom_word_lower);
-            let max_len = cleaned_word.len().max(custom_word_lower.len()) as f64;
-            let levenshtein_score = if max_len > 0.0 {
-                levenshtein_dist as f64 / max_len
+            let phonetic_match = word_soundex == cand.soundex;
+            let weight = if phonetic_match { 0.3 } else { 1.0 };
+            let max_len = word_byte_len.max(cand.lower.len()) as f64;
+            let cutoff = best_score.min(threshold);
+
+            // Strict edit-distance upper bound: we need (dist / max_len) * weight < cutoff,
+            // i.e. dist < (cutoff * max_len) / weight.
+            let max_edits_f = (cutoff * max_len) / weight;
+            if max_edits_f <= 0.0 {
+                continue;
+            }
+            let max_edits = max_edits_f.ceil() as usize;
+            if word_char_len.abs_diff(cand.char_len) >= max_edits {
+                continue;
+            }
+
+            let dist = if word_is_ascii && cand.is_ascii {
+                levenshtein_ascii_bounded(
+                    cleaned_buf.as_bytes(),
+                    cand.lower.as_bytes(),
+                    max_edits,
+                    &mut dp_buf,
+                )
             } else {
-                1.0
+                if word_is_ascii {
+                    word_chars.clear();
+                    word_chars.extend(cleaned_buf.chars());
+                }
+                if cand.is_ascii {
+                    let cand_chars: Vec<char> = cand.lower.chars().collect();
+                    levenshtein_chars_bounded(&word_chars, &cand_chars, max_edits, &mut dp_buf)
+                } else {
+                    levenshtein_chars_bounded(&word_chars, &cand.chars, max_edits, &mut dp_buf)
+                }
             };
 
-            // Calculate phonetic similarity using Soundex
-            let phonetic_match = soundex(&cleaned_word, custom_word_lower);
-
-            // Combine scores: favor phonetic matches, but also consider string similarity
-            let combined_score = if phonetic_match {
-                levenshtein_score * 0.3 // Give significant boost to phonetic matches
-            } else {
-                levenshtein_score
+            let Some(levenshtein_dist) = dist else {
+                continue;
             };
 
-            // Accept if the score is good enough (configurable threshold)
+            let levenshtein_score = levenshtein_dist as f64 / max_len;
+            let combined_score = levenshtein_score * weight;
+
             if combined_score < threshold && combined_score < best_score {
-                best_match = Some(&custom_words[i]);
+                best_match = Some(cand.original);
                 best_score = combined_score;
             }
         }
 
         if let Some(replacement) = best_match {
-            // Preserve the original case pattern as much as possible
-            let corrected = preserve_case_pattern(word, replacement);
-
-            // Preserve punctuation from original word
             let (prefix, suffix) = extract_punctuation(word);
-            corrected_words.push(format!("{}{}{}", prefix, corrected, suffix));
+            out.push_str(prefix);
+            write_preserved_case(&mut out, word, replacement);
+            out.push_str(suffix);
         } else {
-            corrected_words.push(word.to_string());
+            out.push_str(word);
         }
     }
 
-    corrected_words.join(" ")
+    out
 }
 
-/// Preserves the case pattern of the original word when applying a replacement
-fn preserve_case_pattern(original: &str, replacement: &str) -> String {
+/// Appends `replacement` into `out` while preserving the case pattern of `original`.
+fn write_preserved_case(out: &mut String, original: &str, replacement: &str) {
     // Only alphabetic characters carry case information. Looking at the raw
     // `chars()` would let a leading emoji or CJK punctuation suppress the
     // uppercase detection entirely.
-    let alphabetic: Vec<char> = original.chars().filter(|c| c.is_alphabetic()).collect();
+    let mut alpha = original.chars().filter(|c| c.is_alphabetic());
+    let Some(first_alpha) = alpha.next() else {
+        out.push_str(replacement);
+        return;
+    };
 
-    if !alphabetic.is_empty() && alphabetic.iter().all(|c| c.is_uppercase()) {
-        replacement.to_uppercase()
-    } else if alphabetic.first().is_some_and(|c| c.is_uppercase()) {
-        let mut chars: Vec<char> = replacement.chars().collect();
-        if let Some(first_char) = chars.get_mut(0) {
-            *first_char = first_char.to_uppercase().next().unwrap_or(*first_char);
+    let first_upper = first_alpha.is_uppercase();
+    let all_upper = first_upper && alpha.all(|c| c.is_uppercase());
+
+    if all_upper {
+        for c in replacement.chars() {
+            for uc in c.to_uppercase() {
+                out.push(uc);
+            }
         }
-        chars.into_iter().collect()
+    } else if first_upper {
+        let mut rep_chars = replacement.chars();
+        if let Some(first_rep) = rep_chars.next() {
+            if let Some(uc) = first_rep.to_uppercase().next() {
+                out.push(uc);
+            } else {
+                out.push(first_rep);
+            }
+            out.push_str(rep_chars.as_str());
+        }
     } else {
-        replacement.to_string()
+        out.push_str(replacement);
     }
+}
+
+/// Preserves the case pattern of the original word when applying a replacement.
+#[cfg(test)]
+fn preserve_case_pattern(original: &str, replacement: &str) -> String {
+    let mut out = String::with_capacity(replacement.len());
+    write_preserved_case(&mut out, original, replacement);
+    out
 }
 
 /// Extracts the punctuation prefix and suffix surrounding a word.
 ///
 /// Offsets are computed from `char_indices` so they are always valid **byte**
-/// boundaries. The previous implementation counted characters but sliced
-/// bytes, which panicked on any multi-byte non-alphabetic character (emoji,
-/// CJK punctuation) and — because the release profile sets `panic = "abort"` —
-/// killed the whole process.
+/// boundaries.
 fn extract_punctuation(word: &str) -> (&str, &str) {
     let start = word
         .char_indices()
@@ -184,8 +435,7 @@ mod tests {
     }
 
     /// Regression: offsets were previously counted in chars but used as byte
-    /// indices, so any multi-byte non-alphabetic character panicked. With
-    /// `panic = "abort"` in the release profile that aborted the process.
+    /// indices, so any multi-byte non-alphabetic character panicked.
     #[test]
     fn test_extract_punctuation_multibyte_does_not_panic() {
         assert_eq!(extract_punctuation("😀hello"), ("😀", ""));
@@ -193,8 +443,6 @@ mod tests {
         assert_eq!(extract_punctuation("😀hello😀"), ("😀", "😀"));
         assert_eq!(extract_punctuation("「hello」"), ("「", "」"));
         assert_eq!(extract_punctuation("—hello…"), ("—", "…"));
-        // Fully non-alphabetic input must not duplicate the word as both
-        // prefix and suffix.
         assert_eq!(extract_punctuation("😀"), ("😀", ""));
         assert_eq!(extract_punctuation(""), ("", ""));
     }
@@ -228,8 +476,7 @@ mod tests {
         assert_eq!(result, "hello world");
     }
 
-    /// Regression: `natural::soundex` indexes `chars[0]`, so comparing against
-    /// an empty custom word panicked (and aborted the release build).
+    /// Regression: empty custom word entry must never panic.
     #[test]
     fn test_empty_custom_word_entry_does_not_panic() {
         let custom_words = vec![String::new(), "hello".to_string()];
@@ -239,8 +486,6 @@ mod tests {
 
     #[test]
     fn test_threshold_zero_disables_correction() {
-        // The comparison is strict (`score < threshold`), so 0.0 turns the
-        // feature off even for words that differ only in case.
         let custom_words = vec!["Hello".to_string()];
         assert_eq!(
             apply_custom_words("hello helo", &custom_words, 0.0),
@@ -250,12 +495,8 @@ mod tests {
 
     #[test]
     fn test_phonetic_match_is_preferred_at_default_threshold() {
-        // 0.18 is the shipped default (`default_word_correction_threshold`).
         let custom_words = vec!["Smith".to_string()];
-        // "smyth" sounds like "smith" (Soundex S530): 1/5 edits * 0.3 = 0.06.
         assert_eq!(apply_custom_words("smyth", &custom_words, 0.18), "Smith");
-        // "smitz" is also one edit away but sounds different (S532): 0.2 is
-        // above the threshold, so it is left alone.
         assert_eq!(apply_custom_words("smitz", &custom_words, 0.18), "smitz");
     }
 
@@ -264,5 +505,30 @@ mod tests {
         let long = "a".repeat(60);
         let custom_words = vec![long.to_uppercase()];
         assert_eq!(apply_custom_words(&long, &custom_words, 0.5), long);
+    }
+
+    #[test]
+    fn test_soundex_classic_pairs_and_empty() {
+        assert_eq!(soundex_code(""), None);
+        assert_eq!(soundex_code("smith"), soundex_code("smyth"));
+        assert_eq!(soundex_code("robert"), soundex_code("rupert"));
+        assert_eq!(soundex_code("ashcraft"), soundex_code("ashcroft"));
+        assert_ne!(soundex_code("smith"), soundex_code("smitz"));
+    }
+
+    #[test]
+    fn test_levenshtein_bounded_matches_exact_distances() {
+        let mut buf = Vec::new();
+        assert_eq!(
+            levenshtein_ascii_bounded(b"kitten", b"sitting", 10, &mut buf),
+            Some(3)
+        );
+        assert_eq!(
+            levenshtein_ascii_bounded(b"kitten", b"sitting", 3, &mut buf),
+            None
+        );
+        let a: Vec<char> = "café".chars().collect();
+        let b: Vec<char> = "cafe".chars().collect();
+        assert_eq!(levenshtein_chars_bounded(&a, &b, 5, &mut buf), Some(1));
     }
 }

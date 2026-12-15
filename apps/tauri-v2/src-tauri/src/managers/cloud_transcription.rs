@@ -446,24 +446,5 @@ impl CloudTranscriptionManager {
 
 /// Encode f32 PCM samples (16kHz mono) to WAV format bytes
 fn encode_wav(samples: &[f32]) -> Result<Vec<u8>> {
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: 16000,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-
-    let mut cursor = std::io::Cursor::new(Vec::new());
-    {
-        let mut writer = hound::WavWriter::new(&mut cursor, spec)?;
-        for &sample in samples {
-            // Convert f32 [-1.0, 1.0] to i16
-            let clamped = sample.clamp(-1.0, 1.0);
-            let i16_sample = (clamped * 32767.0) as i16;
-            writer.write_sample(i16_sample)?;
-        }
-        writer.finalize()?;
-    }
-
-    Ok(cursor.into_inner())
+    crate::audio_toolkit::audio::encode_wav_pcm16_mono(samples, 16000)
 }

@@ -74,6 +74,9 @@ impl AudioRecorder {
         }
 
         let (sample_tx, sample_rx) = mpsc::channel::<Vec<f32>>();
+        // Bounded pool so the real-time audio callback recycles Vec<f32>
+        // buffers instead of allocating and cloning on every callback.
+        let (pool_tx, pool_rx) = mpsc::sync_channel::<Vec<f32>>(8);
         let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
         // Handshake so `open` can report why the device could not be used.
         // Previously the worker used `unwrap`/`expect`/`panic!` here, and
@@ -114,13 +117,14 @@ impl AudioRecorder {
                 config.sample_format()
             );
 
-            let stream = match build_input_stream(&thread_device, &config, sample_tx, channels) {
-                Ok(stream) => stream,
-                Err(e) => {
-                    let _ = init_tx.send(Err(e));
-                    return;
-                }
-            };
+            let stream =
+                match build_input_stream(&thread_device, &config, sample_tx, pool_rx, channels) {
+                    Ok(stream) => stream,
+                    Err(e) => {
+                        let _ = init_tx.send(Err(e));
+                        return;
+                    }
+                };
 
             if let Err(e) = stream.play() {
                 let _ = init_tx.send(Err(format!("failed to start input stream: {e}")));
@@ -134,7 +138,7 @@ impl AudioRecorder {
             }
 
             // keep the stream alive while we process samples
-            run_consumer(sample_rate, vad, sample_rx, cmd_rx, level_cb);
+            run_consumer(sample_rate, vad, sample_rx, Some(pool_tx), cmd_rx, level_cb);
             // stream is dropped here, after run_consumer returns
         });
 
@@ -211,36 +215,45 @@ impl AudioRecorder {
         device: &cpal::Device,
         config: &cpal::SupportedStreamConfig,
         sample_tx: mpsc::Sender<Vec<f32>>,
+        pool_rx: mpsc::Receiver<Vec<f32>>,
         channels: usize,
     ) -> Result<cpal::Stream, cpal::BuildStreamError>
     where
         T: Sample + SizedSample + Send + 'static,
         f32: cpal::FromSample<T>,
     {
-        let mut output_buffer = Vec::new();
+        let inv_channels = if channels > 0 {
+            1.0 / channels as f32
+        } else {
+            1.0
+        };
 
         let stream_cb = move |data: &[T], _: &cpal::InputCallbackInfo| {
+            let frame_count = if channels <= 1 {
+                data.len()
+            } else {
+                data.len() / channels
+            };
+            let mut output_buffer = pool_rx
+                .try_recv()
+                .unwrap_or_else(|_| Vec::with_capacity(frame_count));
             output_buffer.clear();
+            output_buffer.reserve(frame_count);
 
-            if channels == 1 {
-                // Direct conversion without intermediate Vec
+            if channels <= 1 {
                 output_buffer.extend(data.iter().map(|&sample| sample.to_sample::<f32>()));
             } else {
-                // Convert to mono directly
-                let frame_count = data.len() / channels;
-                output_buffer.reserve(frame_count);
-
                 for frame in data.chunks_exact(channels) {
                     let mono_sample = frame
                         .iter()
                         .map(|&sample| sample.to_sample::<f32>())
                         .sum::<f32>()
-                        / channels as f32;
+                        * inv_channels;
                     output_buffer.push(mono_sample);
                 }
             }
 
-            if sample_tx.send(output_buffer.clone()).is_err() {
+            if sample_tx.send(output_buffer).is_err() {
                 log::error!("Failed to send samples");
             }
         };
@@ -301,28 +314,30 @@ fn build_input_stream(
     device: &cpal::Device,
     config: &cpal::SupportedStreamConfig,
     sample_tx: mpsc::Sender<Vec<f32>>,
+    pool_rx: mpsc::Receiver<Vec<f32>>,
     channels: usize,
 ) -> Result<cpal::Stream, String> {
     fn build<T>(
         device: &cpal::Device,
         config: &cpal::SupportedStreamConfig,
         sample_tx: mpsc::Sender<Vec<f32>>,
+        pool_rx: mpsc::Receiver<Vec<f32>>,
         channels: usize,
     ) -> Result<cpal::Stream, String>
     where
         T: Sample + SizedSample + Send + 'static,
         f32: cpal::FromSample<T>,
     {
-        AudioRecorder::build_stream::<T>(device, config, sample_tx, channels)
+        AudioRecorder::build_stream::<T>(device, config, sample_tx, pool_rx, channels)
             .map_err(|e| format!("{e}"))
     }
 
     match config.sample_format() {
-        cpal::SampleFormat::U8 => build::<u8>(device, config, sample_tx, channels),
-        cpal::SampleFormat::I8 => build::<i8>(device, config, sample_tx, channels),
-        cpal::SampleFormat::I16 => build::<i16>(device, config, sample_tx, channels),
-        cpal::SampleFormat::I32 => build::<i32>(device, config, sample_tx, channels),
-        cpal::SampleFormat::F32 => build::<f32>(device, config, sample_tx, channels),
+        cpal::SampleFormat::U8 => build::<u8>(device, config, sample_tx, pool_rx, channels),
+        cpal::SampleFormat::I8 => build::<i8>(device, config, sample_tx, pool_rx, channels),
+        cpal::SampleFormat::I16 => build::<i16>(device, config, sample_tx, pool_rx, channels),
+        cpal::SampleFormat::I32 => build::<i32>(device, config, sample_tx, pool_rx, channels),
+        cpal::SampleFormat::F32 => build::<f32>(device, config, sample_tx, pool_rx, channels),
         other => Err(format!(
             "unsupported sample format {other:?} (supported: U8, I8, I16, I32, F32)"
         )),
@@ -333,6 +348,7 @@ fn run_consumer(
     in_sample_rate: u32,
     vad: Option<Arc<Mutex<Box<dyn vad::VoiceActivityDetector>>>>,
     sample_rx: mpsc::Receiver<Vec<f32>>,
+    pool_tx: Option<mpsc::SyncSender<Vec<f32>>>,
     cmd_rx: mpsc::Receiver<Cmd>,
     level_cb: Option<Arc<dyn Fn(Vec<f32>) + Send + Sync + 'static>>,
 ) {
@@ -393,18 +409,26 @@ fn run_consumer(
         // the manager's locks, wedging the whole audio subsystem.
         let mut disconnected = false;
         match sample_rx.recv_timeout(CMD_POLL_INTERVAL) {
-            Ok(raw) => {
-                // ---------- spectrum processing ------------------------------ //
-                if let Some(buckets) = visualizer.feed(&raw) {
-                    if let Some(cb) = &level_cb {
-                        cb(buckets);
+            Ok(mut raw) => {
+                if recording {
+                    // Only run FFT spectrum analysis & emit mic-level IPC when
+                    // actively recording; avoids idle CPU & IPC wakeups in
+                    // AlwaysOn microphone mode.
+                    if let Some(buckets) = visualizer.feed(&raw) {
+                        if let Some(cb) = &level_cb {
+                            cb(buckets);
+                        }
                     }
+
+                    frame_resampler.push(&raw, &mut |frame: &[f32]| {
+                        handle_frame(frame, true, &vad, &mut processed_samples)
+                    });
                 }
 
-                // ---------- existing pipeline -------------------------------- //
-                frame_resampler.push(&raw, &mut |frame: &[f32]| {
-                    handle_frame(frame, recording, &vad, &mut processed_samples)
-                });
+                if let Some(ref pool) = pool_tx {
+                    raw.clear();
+                    let _ = pool.try_send(raw);
+                }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => disconnected = true,
@@ -473,7 +497,7 @@ mod tests {
         let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
 
         let worker = std::thread::spawn(move || {
-            run_consumer(48_000, None, sample_rx, cmd_rx, None);
+            run_consumer(48_000, None, sample_rx, None, cmd_rx, None);
         });
 
         // Let the worker reach its loop before asking it to stop.
@@ -500,7 +524,7 @@ mod tests {
         let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
 
         let worker = std::thread::spawn(move || {
-            run_consumer(48_000, None, sample_rx, cmd_rx, None);
+            run_consumer(48_000, None, sample_rx, None, cmd_rx, None);
         });
 
         std::thread::sleep(Duration::from_millis(20));
@@ -513,6 +537,47 @@ mod tests {
             reply_rx.recv_timeout(Duration::from_secs(2)).is_ok(),
             "stop() reply never arrived for a silent device"
         );
+
+        let _ = cmd_tx.send(Cmd::Shutdown);
+        let _ = worker.join();
+    }
+
+    #[test]
+    fn run_consumer_skips_visualizer_while_idle_and_recycles_buffers() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let (sample_tx, sample_rx) = mpsc::channel::<Vec<f32>>();
+        let (pool_tx, pool_rx) = mpsc::sync_channel::<Vec<f32>>(4);
+        let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
+        let level_calls = Arc::new(AtomicUsize::new(0));
+        let level_calls_cb = Arc::clone(&level_calls);
+
+        let worker = std::thread::spawn(move || {
+            run_consumer(
+                16_000,
+                None,
+                sample_rx,
+                Some(pool_tx),
+                cmd_rx,
+                Some(Arc::new(move |_| {
+                    level_calls_cb.fetch_add(1, Ordering::Relaxed);
+                })),
+            );
+        });
+
+        // Feed audio while idle: buffer must be recycled, visualizer must NOT fire.
+        let _ = sample_tx.send(vec![0.5f32; 512]);
+        let recycled = pool_rx.recv_timeout(Duration::from_secs(2));
+        assert!(recycled.is_ok(), "idle buffer should be recycled to pool");
+        assert_eq!(level_calls.load(Ordering::Relaxed), 0);
+
+        // Start recording and feed audio: visualizer must now fire.
+        let _ = cmd_tx.send(Cmd::Start);
+        std::thread::sleep(Duration::from_millis(70));
+        let _ = sample_tx.send(vec![0.5f32; 512]);
+        let recycled2 = pool_rx.recv_timeout(Duration::from_secs(2));
+        assert!(recycled2.is_ok(), "recording buffer should be recycled");
+        assert!(level_calls.load(Ordering::Relaxed) >= 1);
 
         let _ = cmd_tx.send(Cmd::Shutdown);
         let _ = worker.join();

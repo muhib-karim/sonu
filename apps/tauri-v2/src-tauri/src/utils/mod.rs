@@ -1,4 +1,5 @@
 pub mod keychain;
+pub mod redact;
 
 // Re-export core utility functions (merged from utils.rs)
 use crate::managers::audio::AudioRecordingManager;
