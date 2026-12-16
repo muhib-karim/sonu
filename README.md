@@ -25,6 +25,9 @@
 [![Latest release](https://img.shields.io/github/v/release/muhib-karim/sonu)](https://github.com/muhib-karim/sonu/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/muhib-karim/sonu/total)](https://github.com/muhib-karim/sonu/releases)
 [![License: MIT](https://img.shields.io/github/license/muhib-karim/sonu)](LICENSE)
+[![GitHub Stars](https://img.shields.io/github/stars/muhib-karim/sonu?style=for-the-badge&color=FBBF24&label=Stars)](https://github.com/muhib-karim/sonu/stargazers)
+[![GitHub Forks](https://img.shields.io/github/forks/muhib-karim/sonu?style=for-the-badge&color=38BDF8&label=Forks)](https://github.com/muhib-karim/sonu/network/members)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=071222&labelColor=0B192E)](https://buymeacoffee.com/muhib.karim)
 
 [Website](https://muhib-karim.github.io/sonu/) · [Download](#download) · [Features](#key-features) · [Performance](#measured-performance) · [Privacy](#privacy) · [Architecture](#architecture) · [Testing](#testing)
 
@@ -403,7 +406,14 @@ Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for
 
 ## Support
 
-If SONU is useful to you, you can [support it on Ko-fi](https://ko-fi.com/ai_dev_2024).
+<p align="center">
+  If <strong>SONU</strong> saves you time, consider supporting ongoing development:
+</p>
+<p align="center">
+  <a href="https://buymeacoffee.com/muhib.karim" target="_blank" rel="noopener noreferrer">
+    <img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="48">
+  </a>
+</p>
 
 ## License
 
