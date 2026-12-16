@@ -1,6 +1,6 @@
 > [!IMPORTANT]
-> **Maintenance Mode:** SONU is in maintenance mode (security and critical maintenance updates only) as a lightweight desktop-only fork of Handy.
-> For active development and 5-platform offline voice dictation (Android, iOS, Windows, macOS, and Linux), use **[Humming Keyboard](https://github.com/muhib-karim/humming-keyboard)**.
+> **Archived / Consolidated:** `sonu` is archived and its desktop features (fuzzy custom dictionary, idle model unload, audio feedback chimes) have been consolidated into **[humming-keyboard](https://github.com/muhib-karim/humming-keyboard)**.
+> For active development and 5-platform offline voice dictation (Android, iOS, Windows, macOS, and Linux), use **[Humming Keyboard](https://github.com/muhib-karim/humming-keyboard)** ([website](https://muhib-karim.github.io/humming-keyboard/)).
 
 <div align="center">
 
@@ -410,7 +410,7 @@ sonu/
 
 ## Contributing
 
-Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow. Before opening a pull request, run `cargo test`. Please keep each pull request focused and say how you tested it.
+This repository is archived and read-only; active development happens in **[Humming Keyboard](https://github.com/muhib-karim/humming-keyboard)**. See [CONTRIBUTING.md](CONTRIBUTING.md) for historical build and test workflow notes.
 
 ## Support
 

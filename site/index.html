@@ -2,24 +2,24 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SONU: open-source, offline voice typing for Windows, macOS and Linux</title>
-<meta name="description" content="Dictate into any app. Local Parakeet, Whisper and Moonshine models, no telemetry, optional AI clean-up. Free and open source.">
-<meta property="og:title" content="SONU: open-source voice typing">
-<meta property="og:description" content="Local voice transcription by default. Optional cloud transcription and AI cleanup use the provider you configure.">
+<title>SONU (Archived): consolidated into Humming Keyboard</title>
+<meta name="description" content="SONU is archived and consolidated into Humming Keyboard for 5-platform offline voice dictation (Android, iOS, Windows, macOS, and Linux).">
+<meta property="og:title" content="SONU (Archived): consolidated into Humming Keyboard">
+<meta property="og:description" content="SONU is archived. Its desktop features (fuzzy custom dictionary, idle model unload, audio feedback chimes) have been consolidated into Humming Keyboard.">
 <meta property="og:image" content="https://muhib-karim.github.io/sonu/shot-dark-home.png">
 <meta property="og:image:alt" content="SONU home dashboard, dark theme">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://muhib-karim.github.io/sonu/">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="SONU: open-source voice typing">
-<meta name="twitter:description" content="Local voice transcription by default. Optional cloud transcription and AI cleanup use the provider you configure.">
+<meta name="twitter:title" content="SONU (Archived): consolidated into Humming Keyboard">
+<meta name="twitter:description" content="SONU is archived and consolidated into Humming Keyboard for 5-platform offline voice dictation.">
 <meta name="twitter:image" content="https://muhib-karim.github.io/sonu/shot-dark-home.png">
 <meta name="twitter:image:alt" content="SONU home dashboard, dark theme">
 <link rel="canonical" href="https://muhib-karim.github.io/sonu/">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="icon.png">
 <style>
-:root{--bg:#0b0b14;--card:#14142a;--line:#26264a;--fg:#eef0ff;--mut:#a3a8c8;--acc:#6366f1;--acc2:#818cf8;--ok:#86efac;--warn:#fcd34d}
+:root{--bg:#09090b;--card:#18181b;--line:#27272a;--fg:#fafafa;--mut:#a1a1aa;--acc:#0f766e;--acc2:#2dd4bf;--ok:#4ade80;--warn:#fbbf24;--notice-bg:#1c1917;--notice-line:#b45309}
 *{box-sizing:border-box}
 html{scrollbar-color:var(--line) var(--bg)}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
@@ -28,6 +28,13 @@ a{color:var(--acc2);text-underline-offset:3px}
 a:focus-visible{outline:2px solid var(--acc2);outline-offset:3px;border-radius:6px}
 .wrap{max-width:1040px;margin:0 auto;padding:0 20px}
 header{padding:28px 0 0}header img{width:100%;border-radius:14px}
+.notice{margin:24px 0 0;padding:18px 20px;border-radius:12px;background:var(--notice-bg);border:1px solid var(--notice-line)}
+.notice-kicker{display:inline-block;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--warn);margin-bottom:6px}
+.notice p{margin:0 0 14px;color:var(--fg)}
+.notice-actions{display:flex;flex-wrap:wrap;gap:10px}
+.btn{display:inline-block;padding:10px 15px;border-radius:10px;text-decoration:none;font-size:14px;font-weight:600;border:1px solid var(--line);background:var(--card);color:var(--fg);transition:border-color .2s cubic-bezier(.16,1,.3,1),transform .2s cubic-bezier(.16,1,.3,1)}
+.btn:hover{border-color:var(--acc2);transform:translateY(-1px)}
+.btn.primary{background:var(--acc);border-color:var(--acc);color:#fafafa}
 h1{font-size:clamp(28px,4vw,46px);margin:28px 0 8px;line-height:1.15;text-wrap:balance}
 h2{margin:64px 0 12px;font-size:26px;line-height:1.25;text-wrap:balance}
 h3{margin:0 0 8px;font-size:17px}
@@ -37,7 +44,7 @@ p{max-width:72ch}
 .dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin:22px 0}
 .dl a{display:block;padding:14px 16px;border-radius:12px;text-decoration:none;color:var(--fg);background:var(--card);border:1px solid var(--line);transition:border-color .2s cubic-bezier(.16,1,.3,1),transform .2s cubic-bezier(.16,1,.3,1)}
 .dl a:hover{border-color:var(--acc2);transform:translateY(-1px)}
-.dl a.p{background:linear-gradient(90deg,var(--acc),var(--acc2));border:0;color:#fff}.dl small{display:block;color:inherit;opacity:.75}
+.dl a.p{background:var(--acc);border-color:var(--acc);color:#fafafa}.dl small{display:block;color:inherit;opacity:.8}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
 .card>b{display:block;margin-bottom:4px}.card p{margin:0;color:var(--mut);font-size:15px}
 .shot{width:100%;border-radius:12px;border:1px solid var(--line);box-shadow:0 18px 40px -18px rgba(0,0,0,.7)}
@@ -56,17 +63,29 @@ pre{margin:12px 0 0;padding:14px 16px;background:var(--card);border:1px solid va
 code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}
 .badges{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 0}.badges img{height:20px;display:block}
 footer{color:var(--mut);padding:40px 0;border-top:1px solid var(--line);margin-top:64px;font-size:14px}
-@media (prefers-reduced-motion:reduce){.dl a{transition:none}.dl a:hover{transform:none}}
+.bmc{margin-top:14px}
+.bmc a{display:inline-flex;align-items:center;gap:8px;background:#FFDD00;color:#0B1320;font-weight:700;padding:8px 14px;border-radius:8px;text-decoration:none;font-size:13px;line-height:1.2;border:1px solid #E5C100}
+@media (prefers-reduced-motion:reduce){.dl a,.btn{transition:none}.dl a:hover,.btn:hover{transform:none}}
 </style>
 </head>
 <body><div class="wrap">
-<header><img src="banner.svg" alt="SONU: open-source voice typing"></header>
+<header><img src="banner.svg" alt="SONU: archived offline desktop voice typing"></header>
 <main>
+<section class="notice" aria-label="Archive and consolidation notice">
+  <span class="notice-kicker">Archived / Consolidated</span>
+  <p><strong>SONU</strong> is archived and read-only. Its desktop features (fuzzy custom dictionary, idle model unload, and audio feedback chimes) have been consolidated into <strong>Humming Keyboard</strong> — the active 5-platform offline voice dictation successor for Android, iOS, Windows, macOS, and Linux by <a href="https://muhibkarim.me/">Muhib Al Karim</a>.</p>
+  <div class="notice-actions">
+    <a class="btn primary" href="https://muhib-karim.github.io/humming-keyboard/">Go to Humming Keyboard</a>
+    <a class="btn" href="https://github.com/muhib-karim/humming-keyboard">Humming Keyboard GitHub</a>
+    <a class="btn" href="https://muhibkarim.me/">muhibkarim.me</a>
+  </div>
+</section>
+
 <h1>Dictate into any app. Local transcription by default.</h1>
-<p class="lead">SONU is a free, open-source voice typing app for Windows, macOS and Linux. Press a shortcut, speak, and your words are typed into whatever you are using, transcribed on your machine by Parakeet, Whisper or Moonshine.</p>
-<p class="lead" id="ver">Latest release: <a href="https://github.com/muhib-karim/sonu/releases/latest">see GitHub</a></p>
+<p class="lead">SONU is an archived open-source desktop voice typing app for Windows, macOS and Linux. Press a shortcut, speak, and your words are typed into whatever you are using, transcribed locally by Parakeet, Whisper or Moonshine. For active development and 5-platform support, use <a href="https://muhib-karim.github.io/humming-keyboard/">Humming Keyboard</a>.</p>
+<p class="lead" id="ver">Latest archived release: <a href="https://github.com/muhib-karim/sonu/releases/latest">see GitHub</a></p>
 <div class="dl" id="dl">
-<a class="p" data-k="win" href="https://github.com/muhib-karim/sonu/releases/latest">Windows<small>x64 installer (.exe)</small></a>
+<a class="p" data-k="win" href="https://github.com/muhib-karim/sonu/releases/latest">Windows (Archived)<small>x64 installer (.exe)</small></a>
 <a data-k="macarm" href="https://github.com/muhib-karim/sonu/releases/latest">macOS · Apple Silicon<small>.dmg</small></a>
 <a data-k="macx64" href="https://github.com/muhib-karim/sonu/releases/latest">macOS · Intel<small>.dmg</small></a>
 <a data-k="appimage" href="https://github.com/muhib-karim/sonu/releases/latest">Linux<small>AppImage</small></a>
@@ -83,7 +102,7 @@ footer{color:var(--mut);padding:40px 0;border-top:1px solid var(--line);margin-t
 <div class="card"><b>Types anywhere</b><p>Browser, IDE, email, Slack, Discord, Word: anywhere you can type.</p></div>
 <div class="card"><b>Model-dependent languages</b><p>Supported languages depend on the selected model. Test the language and audio you need.</p></div>
 <div class="card"><b>Context-aware (Windows)</b><p>With AI clean-up on, adapts tone to the app you are typing in.</p></div>
-<div class="card"><b>Optional AI clean-up</b><p>Optional text cleanup sends text to the remote OpenAI-compatible provider you configure.</p></div>
+<div class="card"><b>Consolidated into Humming Keyboard</b><p>Fuzzy custom dictionary, idle model unload, and audio feedback chimes continue in <a href="https://github.com/muhib-karim/humming-keyboard">Humming Keyboard</a>.</p></div>
 </div>
 
 <h2 id="performance">Measured speed</h2>
@@ -137,7 +156,7 @@ gh attestation verify SONU_2.7.0_amd64.deb --repo muhib-karim/sonu</pre>
 <p class="mut">macOS builds are ad-hoc signed and Windows installers are not code-signed yet, so your OS will ask for confirmation on first launch.</p>
 
 <h2>Built in the open</h2>
-<p>Every pull request builds the real installers on all three platforms, runs the Rust and TypeScript test suites, a transcription regression on real speech, CodeQL and a secret scan.</p>
+<p>Archived snapshot verified across Windows, macOS and Linux installers, Rust and TypeScript test suites, a transcription regression on real speech, CodeQL and a secret scan.</p>
 <div class="badges">
 <a href="https://github.com/muhib-karim/sonu/actions/workflows/ci.yml"><img alt="Windows build status" src="https://img.shields.io/github/check-runs/muhib-karim/sonu/main?nameFilter=Tauri%20Build%20(Windows%20x64)%20%2F%20build&amp;label=Windows%20build"></a>
 <a href="https://github.com/muhib-karim/sonu/actions/workflows/ci.yml"><img alt="macOS build status" src="https://img.shields.io/github/check-runs/muhib-karim/sonu/main?nameFilter=Tauri%20Build%20(macOS%20arm64)%20%2F%20build&amp;label=macOS%20build"></a>
@@ -145,19 +164,19 @@ gh attestation verify SONU_2.7.0_amd64.deb --repo muhib-karim/sonu</pre>
 <a href="https://github.com/muhib-karim/sonu/actions/workflows/codeql.yml"><img alt="CodeQL status" src="https://github.com/muhib-karim/sonu/actions/workflows/codeql.yml/badge.svg?branch=main"></a>
 <a href="https://github.com/muhib-karim/sonu/releases"><img alt="Total downloads" src="https://img.shields.io/github/downloads/muhib-karim/sonu/total"></a>
 </div>
-<p class="mut">SONU is a fork of <a href="https://github.com/cjpais/Handy">Handy</a> by CJ Pais (MIT). The README lists <a href="https://github.com/muhib-karim/sonu#upstream-and-what-this-fork-adds">what this fork adds</a>.</p>
+<p class="mut">SONU is a fork of <a href="https://github.com/cjpais/Handy">Handy</a> by CJ Pais (MIT). The README lists <a href="https://github.com/muhib-karim/sonu#upstream-and-what-this-fork-adds">what this fork added</a>.</p>
 
 <h2>Docs</h2>
 <div class="grid">
 <div class="card"><b><a href="https://github.com/muhib-karim/sonu/blob/main/INSTALL.md">Install guide</a></b><p>Per-platform steps, including first-run permissions.</p></div>
 <div class="card"><b><a href="https://github.com/muhib-karim/sonu/blob/main/ARCHITECTURE.md">Architecture</a></b><p>Tauri v2 (Rust) core, React UI, transcribe-rs engines.</p></div>
 <div class="card"><b><a href="https://github.com/muhib-karim/sonu/blob/main/docs/AI_FEATURES.md">AI features</a></b><p>Enhancement, providers and prompts.</p></div>
-<div class="card"><b><a href="https://github.com/muhib-karim/sonu/blob/main/SECURITY.md">Security</a></b><p>Privacy model and how to report issues.</p></div>
+<div class="card"><b><a href="https://github.com/muhib-karim/sonu/blob/main/SECURITY.md">Security</a></b><p>Privacy model and archival disclosure notes.</p></div>
 <div class="card"><b><a href="https://github.com/muhib-karim/sonu/blob/main/CHANGELOG.md">Changelog</a></b><p>Every release, newest first.</p></div>
-<div class="card"><b><a href="https://github.com/muhib-karim/sonu/blob/main/CONTRIBUTING.md">Contributing</a></b><p>Build from source and send a PR.</p></div>
+<div class="card"><b><a href="https://github.com/muhib-karim/sonu/blob/main/CONTRIBUTING.md">Contributing</a></b><p>Historical contributor notes (repository archived).</p></div>
 </div>
 </main>
-<footer>MIT licensed · Fork of <a href="https://github.com/cjpais/Handy">Handy</a> · <a href="https://github.com/muhib-karim/sonu">GitHub</a> · <a href="https://buymeacoffee.com/muhib.karim">Support on Buy Me a Coffee</a><div style="margin-top:12px"><a href="https://buymeacoffee.com/muhib.karim" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:8px;background:#FFDD00;color:#0B1320;font-weight:700;padding:8px 14px;border-radius:8px;text-decoration:none;font-size:13px;line-height:1.2;border:1px solid #E5C100"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 0 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg><span>Buy Me a Coffee</span></a></div>
+<footer>MIT licensed · Archived successor: <a href="https://muhib-karim.github.io/humming-keyboard/">Humming Keyboard</a> · <a href="https://muhibkarim.me/">muhibkarim.me</a> · Fork of <a href="https://github.com/cjpais/Handy">Handy</a> · <a href="https://github.com/muhib-karim/sonu">GitHub</a><div class="bmc"><a href="https://buymeacoffee.com/muhib.karim" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 0 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg><span>Buy Me a Coffee</span></a></div>
 </footer>
 </div>
 <script>
@@ -168,7 +187,7 @@ fetch("https://api.github.com/repos/muhib-karim/sonu/releases/latest").then(r=>r
   const ver=document.getElementById("ver"),link=document.createElement("a");
   link.href=String(rel.html_url||"https://github.com/muhib-karim/sonu/releases/latest");
   link.textContent=String(rel.tag_name||"");
-  ver.replaceChildren("Latest release: ",link);
+  ver.replaceChildren("Latest archived release: ",link);
   const pick={win:/_x64-setup\.exe$/,macarm:/_aarch64\.dmg$/,macx64:/_x64\.dmg$/,appimage:/\.AppImage$/,deb:/\.deb$/,rpm:/\.rpm$/};
   document.querySelectorAll("#dl a").forEach(a=>{const m=rel.assets.find(x=>pick[a.dataset.k].test(x.name));if(m)a.href=m.browser_download_url;});
 }).catch(()=>{});

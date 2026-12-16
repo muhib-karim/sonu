@@ -303,9 +303,11 @@ mod tests {
             .plan_fft_forward(window_size)
             .process(&mut reference_in);
 
-        for k in packed.min_bin..packed.max_bin {
-            let got = packed.spectrum_power[k];
-            let exp = reference_in[k].norm_sqr();
+        let got_bins = &packed.spectrum_power[packed.min_bin..packed.max_bin];
+        let ref_bins = &reference_in[packed.min_bin..packed.max_bin];
+        for (offset, (&got, exp_ref)) in got_bins.iter().zip(ref_bins).enumerate() {
+            let k = packed.min_bin + offset;
+            let exp = exp_ref.norm_sqr();
             assert!(
                 (got - exp).abs() < 1e-3,
                 "bin {k} mismatch: packed={got}, reference={exp}"
