@@ -1,3 +1,7 @@
+> [!IMPORTANT]
+> **Maintenance Mode:** SONU is in maintenance mode (security and critical maintenance updates only) as a lightweight desktop-only fork of Handy.
+> For active development and 5-platform offline voice dictation (Android, iOS, Windows, macOS, and Linux), use **[Humming Keyboard](https://github.com/muhib-karim/humming-keyboard)**.
+
 <div align="center">
 
 <img src="docs/assets/banner.png" alt="SONU: private, offline voice typing for your desktop" width="100%" />
@@ -28,6 +32,8 @@
 [![GitHub Stars](https://img.shields.io/github/stars/muhib-karim/sonu?style=for-the-badge&color=FBBF24&label=Stars)](https://github.com/muhib-karim/sonu/stargazers)
 [![GitHub Forks](https://img.shields.io/github/forks/muhib-karim/sonu?style=for-the-badge&color=38BDF8&label=Forks)](https://github.com/muhib-karim/sonu/network/members)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=071222&labelColor=0B192E)](https://buymeacoffee.com/muhib.karim)
+
+<sub><strong>Download counter note:</strong> GitHub's total Downloads badge counts all release assets across <code>v2.2.1</code>–<code>v2.7.0</code> (580 total as of Dec 2026: 394 <code>latest.json</code> auto-updater feed requests, 132 desktop installers/archives, and 54 <code>.sig</code>/<code>SHA256SUMS</code> files).</sub>
 
 [Website](https://muhib-karim.github.io/sonu/) · [Download](#download) · [Features](#key-features) · [Performance](#measured-performance) · [Privacy](#privacy) · [Architecture](#architecture) · [Testing](#testing)
 
@@ -205,6 +211,8 @@ median of 5 runs on Linux x86_64 8-vCPU, Rust `1.100.1`, fat LTO + `codegen-unit
 | Windows | [Installer (.exe)](https://github.com/muhib-karim/sonu/releases/latest) | x64 (ARM64 paused, [#30](https://github.com/muhib-karim/sonu/issues/30)) |
 | macOS | [DMG](https://github.com/muhib-karim/sonu/releases/latest) | Intel (x64) + Apple Silicon (ARM64) |
 | Linux | [AppImage / .deb / .rpm](https://github.com/muhib-karim/sonu/releases/latest) | x64 |
+
+> **Download counter breakdown:** GitHub's total release download count (`img.shields.io/github/downloads/muhib-karim/sonu/total`) aggregates every uploaded release asset, including automated in-app updater feed checks (`latest.json`) and signature/checksum files (`.sig`, `SHA256SUMS`) alongside direct desktop installers. Across published releases `v2.2.1`–`v2.7.0` (Dec 2026 snapshot): **580 total asset downloads** = **394** `latest.json` updater-feed requests, **132** desktop installers/archives (`.exe`, `.msi`, `.dmg`, `.AppImage`, `.deb`, `.rpm`, `.tar.gz`), and **54** signature/checksum files.
 
 <details>
 <summary><strong>Windows</strong></summary>
